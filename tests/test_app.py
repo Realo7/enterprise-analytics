@@ -90,7 +90,7 @@ def test_xlsx_sheet_selection_and_formulas():
 
 @pytest.mark.parametrize('filename,data', [('x.xls', b'bad'), ('x.xlsx', b'broken'), ('x.csv', b''),
                                           ('x.csv', b'a,' * 101), ('x.csv', b'x' * (5*1024*1024+1))],
-                         ids=['legacy-xls', 'broken-xlsx', 'empty', 'too-many-columns', 'oversize'])
+                         ids=['broken-xls', 'broken-xlsx', 'empty', 'too-many-columns', 'oversize'])
 def test_reject_invalid(filename, data):
     with pytest.raises(PreviewError):
         preview_file(filename, data)

@@ -5,6 +5,7 @@ import zipfile
 from pathlib import Path
 
 from openpyxl import load_workbook
+import xlrd
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 5000
@@ -29,6 +30,7 @@ def preview_file(filename: str, data: bytes, sheet: str | None = None,
     rows = []
     sheets = []
     selected = 'CSV'
+    format_warnings = []
     if suffix == '.csv':
         text = None
         for encoding in ('utf-8-sig', 'gb18030'):
@@ -47,6 +49,45 @@ def preview_file(filename: str, data: bytes, sheet: str | None = None,
             rows.append(row)
             if len(row) > MAX_COLUMNS or len(rows) > MAX_ROWS:
                 raise PreviewError('超过本地预览上限5000行或100列')
+    elif suffix == '.xls':
+        try:
+            if xlrd.inspect_format(content=data) != 'xls':
+                raise PreviewError('文件内容不是真正的.xls工作簿，请按实际格式另存后上传')
+            book = xlrd.open_workbook(file_contents=data, on_demand=True, logfile=io.StringIO())
+            try:
+                sheets = book.sheet_names()
+                if not sheets:
+                    raise PreviewError('工作簿没有可读取的工作表')
+                if sheet and sheet not in sheets:
+                    raise PreviewError('工作表不存在')
+                selected = sheet or sheets[0]
+                ws = book.sheet_by_name(selected)
+                if ws.nrows > MAX_ROWS or ws.ncols > MAX_COLUMNS:
+                    raise PreviewError('超过本地预览上限5000行或100列')
+                for r in range(ws.nrows):
+                    values = []
+                    for cell in ws.row(r):
+                        if cell.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+                            value = ''
+                        elif cell.ctype == xlrd.XL_CELL_DATE:
+                            value = xlrd.xldate_as_datetime(cell.value, book.datemode).isoformat(sep=' ')
+                        elif cell.ctype == xlrd.XL_CELL_BOOLEAN:
+                            value = 'TRUE' if cell.value else 'FALSE'
+                        elif cell.ctype == xlrd.XL_CELL_ERROR:
+                            value = xlrd.error_text_from_code.get(cell.value, '#ERROR!')
+                        elif cell.ctype == xlrd.XL_CELL_NUMBER:
+                            value = str(int(cell.value)) if cell.value.is_integer() else str(cell.value)
+                        else:
+                            value = str(cell.value)
+                        values.append(value)
+                    rows.append(values)
+            finally:
+                book.release_resources()
+            format_warnings.append('.xls仅读取已保存的单元格结果，不重算公式、不执行宏；请先在Excel中重新计算并保存。')
+        except PreviewError:
+            raise
+        except Exception as exc:
+            raise PreviewError('无法读取.xls工作簿，请检查文件是否损坏或加密；加密文件请解密后上传') from exc
     elif suffix == '.xlsx':
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
@@ -75,7 +116,7 @@ def preview_file(filename: str, data: bytes, sheet: str | None = None,
         except Exception as exc:
             raise PreviewError('无法读取工作簿，请检查文件是否损坏或加密') from exc
     else:
-        raise PreviewError('仅支持.xlsx和.csv；旧.xls请先转换')
+        raise PreviewError('仅支持.xls、.xlsx和.csv格式')
     candidates = [(i, r) for i, r in enumerate(rows[:30]) if any(str(v).strip() for v in r)]
     if not candidates:
         raise PreviewError('没有找到有效表头或数据')
@@ -98,4 +139,4 @@ def preview_file(filename: str, data: bytes, sheet: str | None = None,
             'sheet': selected, 'sheets': sheets, 'header_row': index + 1,
             'fields': fields, 'row_count': len(records), 'sample_rows': records[:20],
             'warnings': ['仅为结构预览，未清洗、未计算经营指标、未正式入库。',
-                         '合计行、公式、单位和业务含义必须核对；当前没有调用AI。']}
+                         '合计行、公式、单位和业务含义必须核对；当前没有调用AI。'] + format_warnings}
