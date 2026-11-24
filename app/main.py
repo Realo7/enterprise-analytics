@@ -1,0 +1,136 @@
+import hashlib
+import json
+import os
+import secrets
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from app.database import connect, initialize
+from app.imports import MAX_BYTES, PreviewError, preview_file
+from app.security import verify_password
+
+
+def create_app(data_root: Path | None = None):
+    root = data_root or Path(os.environ.get('ANALYTICS_DATA_DIR', '.local/data')).resolve()
+    initialize(root)
+    api = FastAPI(title='经营数据平台 本地开发版', version='0.1.0')
+    bearer = HTTPBearer(auto_error=False)
+    # Tokens deliberately live only in process memory; restarting invalidates all sessions.
+    sessions = {}
+
+    @api.middleware('http')
+    async def headers(request, call_next):
+        response = await call_next(request)
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; object-src 'none'"
+        return response
+
+    def member(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+        token = credentials.credentials if credentials else ''
+        session = sessions.get(token)
+        now = datetime.now(timezone.utc).timestamp()
+        if not session or session['expires'] <= now:
+            sessions.pop(token, None)
+            raise HTTPException(401, '请先登录或重新登录')
+        with connect(root) as db:
+            user = db.execute('SELECT id, tenant_id, username, role FROM users WHERE id=? AND active=1',
+                              (session['user_id'],)).fetchone()
+        if not user:
+            raise HTTPException(401, '账户已停用')
+        return dict(user)
+
+    class Login(BaseModel):
+        username: str = Field(min_length=1, max_length=100)
+        password: str = Field(min_length=1, max_length=200)
+
+    @api.get('/api/v1/health')
+    def health():
+        return {'status': 'ok', 'version': '0.1.0', 'mode': 'local-development'}
+
+    @api.post('/api/v1/auth/login')
+    def login(body: Login):
+        with connect(root) as db:
+            row = db.execute('SELECT * FROM users WHERE username=? AND active=1', (body.username,)).fetchone()
+        if not row or not verify_password(body.password, row['password_hash']):
+            raise HTTPException(401, '账户或密码错误')
+        token = secrets.token_urlsafe(32)
+        sessions[token] = {'user_id': row['id'], 'expires': datetime.now(timezone.utc).timestamp() + 3600}
+        return {'token': token, 'expires_in': 3600}
+
+    @api.post('/api/v1/auth/logout')
+    def logout(user=Depends(member), credentials=Depends(bearer)):
+        sessions.pop(credentials.credentials, None)
+        return {'ok': True}
+
+    @api.get('/api/v1/me')
+    def me(user=Depends(member)):
+        return user
+
+    @api.post('/api/v1/imports/preview')
+    async def preview(file: UploadFile = File(...), sheet: str | None = Query(None),
+                      header_row: int | None = Query(None, ge=1, le=5000), user=Depends(member)):
+        data = await file.read(MAX_BYTES + 1)
+        await file.close()
+        filename = (file.filename or '未命名').replace('\\', '/').split('/')[-1][:200]
+        try:
+            result = preview_file(filename, data, sheet, header_row)
+        except PreviewError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        # Include selection in preview identity: changing header or sheet must reparse.
+        digest = hashlib.sha256(data + json.dumps([sheet, header_row]).encode()).hexdigest()
+        with connect(root) as db:
+            previous = db.execute('SELECT id FROM imports WHERE tenant_id=? AND uploader_id=? AND sha256=?',
+                                  (user['tenant_id'], user['id'], digest)).fetchone()
+            if previous:
+                return {'id': previous['id'], 'duplicate': True, 'preview': result}
+            id_ = secrets.token_hex(16)
+            now = datetime.now(timezone.utc).isoformat()
+            # Only bounded preview is stored in this milestone, not raw files or business facts.
+            db.execute('INSERT INTO imports VALUES(?,?,?,?,?,?,?)',
+                       (id_, user['tenant_id'], user['id'], filename, digest, json.dumps(result, ensure_ascii=False), now))
+            db.execute('INSERT INTO audit_logs VALUES(?,?,?,?,?,?)',
+                       (secrets.token_hex(16), user['tenant_id'], user['id'], 'import.preview', id_, now))
+        return {'id': id_, 'duplicate': False, 'preview': result}
+
+    @api.get('/api/v1/imports')
+    def imports(user=Depends(member)):
+        query = 'SELECT id,filename,created_at,uploader_id FROM imports WHERE tenant_id=?'
+        params = [user['tenant_id']]
+        if user['role'] != 'owner':
+            query += ' AND uploader_id=?'
+            params.append(user['id'])
+        with connect(root) as db:
+            return {'items': [dict(r) for r in db.execute(query + ' ORDER BY created_at DESC LIMIT 100', params)]}
+
+    @api.get('/api/v1/imports/{id_}')
+    def detail(id_: str, user=Depends(member)):
+        with connect(root) as db:
+            row = db.execute('SELECT * FROM imports WHERE id=? AND tenant_id=?', (id_, user['tenant_id'])).fetchone()
+        if not row or (user['role'] != 'owner' and row['uploader_id'] != user['id']):
+            raise HTTPException(404, '记录不存在')
+        return {'id': row['id'], 'filename': row['filename'], 'preview': json.loads(row['preview'])}
+
+    @api.get('/api/v1/dashboard')
+    def dashboard(user=Depends(member)):
+        if user['role'] != 'owner':
+            raise HTTPException(403, '仅老板可查看完整大屏')
+        return {'status': 'not_configured', 'metrics': [], 'message': '需先确认指标口径，当前没有经营数据'}
+
+    static = Path(__file__).parent / 'static'
+    api.mount('/static', StaticFiles(directory=static), name='static')
+
+    @api.get('/')
+    def index():
+        return FileResponse(static / 'index.html')
+
+    return api
+
+
+app = create_app()

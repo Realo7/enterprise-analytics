@@ -1,0 +1,80 @@
+let token = null;
+const $ = id => document.getElementById(id);
+let selectedFile = null;
+async function request(path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const response = await fetch(`/api/v1${path}`, { ...options, headers });
+  const data = await response.json();
+  if (!response.ok) {
+    if (response.status === 401 && token) reset();
+    throw new Error(typeof data.detail === 'string' ? data.detail : '请求无效，请检查输入');
+  }
+  return data;
+}
+function message(text) { $('status').textContent = text; }
+function reset() {
+  view('uploadPanel');
+  token = null; selectedFile = null; $('password').value = ''; $('file').value = '';
+  $('fileName').textContent = '尚未选择文件'; $('fields').replaceChildren();
+  $('samples').replaceChildren(); $('history').replaceChildren(); $('resultPanel').hidden = true;
+  $('workspace').hidden = true; $('loginPanel').hidden = false; $('logout').hidden = true;
+  $('navDashboard').hidden = true; $('identity').textContent = '未登录';
+}
+function tableRow(values) {
+  const tr = document.createElement('tr');
+  for (const v of values) { const td = document.createElement('td'); td.textContent = v ?? ''; tr.append(td); }
+  return tr;
+}
+function render(data) {
+  const p = data.preview;
+  $('resultPanel').hidden = false;
+  $('summary').textContent = `${p.sheet} · 表头第${p.header_row}行 · ${p.row_count}行数据${data.duplicate ? ' · 已存在相同预览记录' : ''}`;
+  $('warnings').textContent = p.warnings.join('\n');
+  $('fields').replaceChildren(...p.fields.map(f => tableRow([f.column, f.source_name, f.target || '待人工指定', '待确认'])));
+  const table = document.createElement('table');
+  table.append(tableRow(['原始行号', ...p.fields.map(f => f.source_name)]));
+  p.sample_rows.forEach(r => table.append(tableRow([r.source_row, ...r.values])));
+  $('samples').replaceChildren(table);
+}
+$('loginForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    const result = await request('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: $('username').value, password: $('password').value }) });
+    token = result.token; $('password').value = '';
+    const me = await request('/me'); $('identity').textContent = `${me.username} · ${me.role === 'owner' ? '老板' : '员工'}`;
+    $('loginPanel').hidden = true; $('workspace').hidden = false; $('logout').hidden = false;
+    $('navDashboard').hidden = me.role !== 'owner'; message('登录成功');
+  } catch (e) { message(e.message); }
+});
+$('logout').onclick = async () => { try { await request('/auth/logout', { method: 'POST' }); } finally { reset(); message('已退出'); } };
+$('file').onchange = () => { selectedFile = $('file').files[0]; $('fileName').textContent = selectedFile?.name || '尚未选择文件'; };
+$('dropzone').ondragover = e => e.preventDefault();
+$('dropzone').ondrop = e => { e.preventDefault(); selectedFile = e.dataTransfer.files[0]; $('fileName').textContent = selectedFile?.name || '尚未选择文件'; };
+$('preview').onclick = async () => {
+  if (!selectedFile) return message('请先选择文件');
+  const form = new FormData(); form.append('file', selectedFile);
+  const params = new URLSearchParams();
+  if ($('sheet').value.trim()) params.set('sheet', $('sheet').value.trim());
+  if ($('header').value) params.set('header_row', $('header').value);
+  $('preview').disabled = true; message('正在识别，请稍候…');
+  try { render(await request(`/imports/preview?${params}`, { method: 'POST', body: form })); message('预览已完成，请核对字段和原始数据'); }
+  catch (e) { $('resultPanel').hidden = true; message(e.message); }
+  finally { $('preview').disabled = false; }
+};
+function view(name) { ['uploadPanel', 'historyPanel', 'dashboardPanel'].forEach(id => $(id).hidden = id !== name); $('resultPanel').hidden = true; }
+$('navUpload').onclick = () => view('uploadPanel');
+$('navHistory').onclick = async () => {
+  view('historyPanel');
+  try {
+    const data = await request('/imports');
+    $('history').replaceChildren();
+    if (!data.items.length) $('history').textContent = '暂无预览记录';
+    for (const item of data.items) {
+      const button = document.createElement('button'); button.textContent = `${item.filename} · ${new Date(item.created_at).toLocaleString()}`;
+      button.onclick = async () => { try { render(await request(`/imports/${item.id}`)); } catch (e) { message(e.message); } };
+      const p = document.createElement('p'); p.append(button); $('history').append(p);
+    }
+  } catch (e) { message(e.message); }
+};
+$('navDashboard').onclick = async () => { try { await request('/dashboard'); view('dashboardPanel'); } catch (e) { message(e.message); } };
