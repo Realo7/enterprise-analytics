@@ -3,6 +3,8 @@
 V0.1.0 本地开发骨架，需求基线为docs内V1.0文档。当前实现登录、企业隔离、老板/员工访问控制、CSV/XLSX结构预览、历史预览与去重、操作记录及离线网页。DeepSeek已指定为后续模型供应商。
 
 ## 本机启动
+最快方式：双击项目根目录的`run-local.cmd`。启动成功后会自动打开浏览器，窗口内显示测试账号与随机密码；保持窗口打开。该入口需在普通本机环境运行，当前受限执行环境仍无法完成HTTP启动验证。
+
 在项目根目录使用PowerShell：
 ```powershell
 python -m venv --system-site-packages .venv
