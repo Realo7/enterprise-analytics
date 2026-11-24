@@ -1,6 +1,9 @@
 let token = null;
 const $ = id => document.getElementById(id);
 let selectedFile = null;
+let currentImport = null;
+let currentUser = null;
+const fieldLabels = { employee_name: '员工姓名', business_date: '业务日期', order_amount: '成交金额', received_amount: '实收金额' };
 async function request(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -8,7 +11,7 @@ async function request(path, options = {}) {
   const data = await response.json();
   if (!response.ok) {
     if (response.status === 401 && token) reset();
-    throw new Error(typeof data.detail === 'string' ? data.detail : '请求无效，请检查输入');
+    throw new Error(typeof data.detail === 'string' ? data.detail : (data.detail?.message || '请求无效，请检查输入'));
   }
   return data;
 }
@@ -27,11 +30,20 @@ function tableRow(values) {
   return tr;
 }
 function render(data) {
+  currentImport = data.id;
   const p = data.preview;
   $('resultPanel').hidden = false;
   $('summary').textContent = `${p.sheet} · 表头第${p.header_row}行 · ${p.row_count}行数据${data.duplicate ? ' · 已存在相同预览记录' : ''}`;
   $('warnings').textContent = p.warnings.join('\n');
-  $('fields').replaceChildren(...p.fields.map(f => tableRow([f.column, f.source_name, f.target || '待人工指定', '待确认'])));
+  $('fields').replaceChildren(...p.fields.map(f => {
+    const tr = tableRow([f.column, f.source_name]);
+    const td = document.createElement('td'); const select = document.createElement('select');
+    select.dataset.column = f.column;
+    for (const [value, text] of [['', '不使用'], ...Object.entries(fieldLabels)]) {
+      const option = document.createElement('option'); option.value = value; option.textContent = text; select.append(option);
+    }
+    select.value = f.target || ''; td.append(select); tr.append(td); return tr;
+  }));
   const table = document.createElement('table');
   table.append(tableRow(['原始行号', ...p.fields.map(f => f.source_name)]));
   p.sample_rows.forEach(r => table.append(tableRow([r.source_row, ...r.values])));
@@ -42,7 +54,7 @@ $('loginForm').addEventListener('submit', async event => {
   try {
     const result = await request('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: $('username').value, password: $('password').value }) });
     token = result.token; $('password').value = '';
-    const me = await request('/me'); $('identity').textContent = `${me.username} · ${me.role === 'owner' ? '老板' : '员工'}`;
+    const me = await request('/me'); currentUser = me; $('identity').textContent = `${me.username} · ${me.role === 'owner' ? '老板' : '员工'}`;
     $('loginPanel').hidden = true; $('workspace').hidden = false; $('logout').hidden = false;
     $('navDashboard').hidden = me.role !== 'owner'; message('登录成功');
   } catch (e) { message(e.message); }

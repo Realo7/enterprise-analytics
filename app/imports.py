@@ -23,7 +23,7 @@ class PreviewError(ValueError):
 
 
 def preview_file(filename: str, data: bytes, sheet: str | None = None,
-                 header_row: int | None = None) -> dict:
+                 header_row: int | None = None, *, capture_rows=False) -> dict:
     if not data or len(data) > MAX_BYTES:
         raise PreviewError('文件为空或超过本地预览上限5MB')
     suffix = Path(filename).suffix.lower()
@@ -138,5 +138,6 @@ def preview_file(filename: str, data: bytes, sheet: str | None = None,
     return {'engine': 'rules', 'llm_connected': False, 'status': 'needs_confirmation',
             'sheet': selected, 'sheets': sheets, 'header_row': index + 1,
             'fields': fields, 'row_count': len(records), 'sample_rows': records[:20],
+            **({'_records': records} if capture_rows else {}),
             'warnings': ['仅为结构预览，未清洗、未计算经营指标、未正式入库。',
                          '合计行、公式、单位和业务含义必须核对；当前没有调用AI。'] + format_warnings}

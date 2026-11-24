@@ -136,6 +136,25 @@ def test_static_page_and_no_credentials_exposed(client):
     assert client.get('/api/v1/health').json()['mode'] == 'local-development'
 
 
+def test_http_mapping_approval_and_commit(client):
+    employee = auth(client, 'employee')
+    owner = auth(client, 'owner')
+    batch = upload(client, employee).json()['id']
+    mapping = {'mappings': [{'column': 1, 'target': 'employee_name'}, {'column': 2, 'target': 'business_date'},
+                            {'column': 3, 'target': 'received_amount'}], 'notes': '实收元，日期为业务日'}
+    response = client.post(f'/api/v1/imports/{batch}/mapping-proposals', headers=employee, json=mapping)
+    assert response.status_code == 200
+    proposal = response.json()
+    assert client.post(f'/api/v1/mapping-proposals/{proposal["id"]}/approve', headers=employee,
+                       json={'content_hash': proposal['content_hash']}).status_code == 403
+    assert client.post(f'/api/v1/mapping-proposals/{proposal["id"]}/approve', headers=owner,
+                       json={'content_hash': proposal['content_hash']}).status_code == 200
+    commit = {'proposal_id': proposal['id'], 'content_hash': proposal['content_hash'], 'excluded_rows': [4]}
+    result = client.post(f'/api/v1/imports/{batch}/commit', headers=employee, json=commit)
+    assert result.status_code == 200 and result.json()['row_count'] == 1
+    assert client.post(f'/api/v1/imports/{batch}/commit', headers=employee, json=commit).json()['duplicate']
+
+
 def test_route_authorization_without_socket(tmp_path):
     app = create_app(tmp_path)
     endpoints = {r.path: r.endpoint for r in app.routes if hasattr(r, 'endpoint')}

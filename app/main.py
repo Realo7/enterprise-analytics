@@ -82,15 +82,27 @@ def create_app(data_root: Path | None = None):
         await file.close()
         filename = (file.filename or '未命名').replace('\\', '/').split('/')[-1][:200]
         try:
-            result = preview_file(filename, data, sheet, header_row)
+            result = preview_file(filename, data, sheet, header_row, capture_rows=True)
+            full_records = result.pop('_records')
         except PreviewError as exc:
             raise HTTPException(422, str(exc)) from exc
         # Include selection in preview identity: changing header or sheet must reparse.
         digest = hashlib.sha256(data + json.dumps([sheet, header_row]).encode()).hexdigest()
         with connect(root) as db:
+            for template in db.execute('SELECT body FROM field_templates WHERE tenant_id=? ORDER BY created_at DESC', (user['tenant_id'],)):
+                config = json.loads(template['body'])
+                signature = lambda fields: [(f['column'], f['source_name']) for f in fields]
+                if signature(config['source_fields']) == signature(result['fields']):
+                    targets = {m['column']: m['target'] for m in config['mappings']}
+                    for field in result['fields']:
+                        field['target'] = targets[field['column']]
+                    result['warnings'].append('已匹配企业确认的字段模板，请核对本次业务含义。')
+                    break
             previous = db.execute('SELECT id FROM imports WHERE tenant_id=? AND uploader_id=? AND sha256=?',
                                   (user['tenant_id'], user['id'], digest)).fetchone()
             if previous:
+                db.execute('INSERT OR IGNORE INTO batch_payloads VALUES(?,?,?,?,?)',
+                           (previous['id'], user['tenant_id'], data, json.dumps(full_records, ensure_ascii=False), hashlib.sha256(data).hexdigest()))
                 return {'id': previous['id'], 'duplicate': True, 'preview': result}
             id_ = secrets.token_hex(16)
             now = datetime.now(timezone.utc).isoformat()
@@ -99,6 +111,8 @@ def create_app(data_root: Path | None = None):
                        (id_, user['tenant_id'], user['id'], filename, digest, json.dumps(result, ensure_ascii=False), now))
             db.execute('INSERT INTO audit_logs VALUES(?,?,?,?,?,?)',
                        (secrets.token_hex(16), user['tenant_id'], user['id'], 'import.preview', id_, now))
+            db.execute('INSERT INTO batch_payloads VALUES(?,?,?,?,?)',
+                       (id_, user['tenant_id'], data, json.dumps(full_records, ensure_ascii=False), hashlib.sha256(data).hexdigest()))
         return {'id': id_, 'duplicate': False, 'preview': result}
 
     @api.get('/api/v1/imports')
@@ -125,6 +139,8 @@ def create_app(data_root: Path | None = None):
             raise HTTPException(403, '仅老板可查看完整大屏')
         return {'status': 'not_configured', 'metrics': [], 'message': '需先确认指标口径，当前没有经营数据'}
 
+    from app.workflow import install_workflow
+    install_workflow(api, root, member)
     static = Path(__file__).parent / 'static'
     api.mount('/static', StaticFiles(directory=static), name='static')
 
