@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.database import connect, initialize
+from app.build import VERSION, source_identity
 from app.imports import MAX_BYTES, PreviewError, preview_file
 from app.security import verify_password
 
@@ -19,7 +20,8 @@ from app.security import verify_password
 def create_app(data_root: Path | None = None):
     root = data_root or Path(os.environ.get('ANALYTICS_DATA_DIR', '.local/data')).resolve()
     initialize(root)
-    api = FastAPI(title='经营数据平台 本地开发版', version='0.1.0')
+    api = FastAPI(title='经营数据平台 本地开发版', version=VERSION)
+    build = source_identity()  # Freeze identity at startup, including source hash.
     bearer = HTTPBearer(auto_error=False)
     # Tokens deliberately live only in process memory; restarting invalidates all sessions.
     sessions = {}
@@ -52,7 +54,7 @@ def create_app(data_root: Path | None = None):
 
     @api.get('/api/v1/health')
     def health():
-        return {'status': 'ok', 'version': '0.1.0', 'mode': 'local-development'}
+        return {'status': 'ok', 'mode': 'local-development', **build}
 
     @api.post('/api/v1/auth/login')
     def login(body: Login):

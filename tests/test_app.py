@@ -165,8 +165,14 @@ def test_route_authorization_without_socket(tmp_path):
     one = finish(preview(file=fake_file, sheet=None, header_row=None, user=owner))
     two = finish(preview(file=fake_file, sheet=None, header_row=None, user=owner))
     assert one['id'] == two['id'] and two['duplicate']
+    from scripts.build_xls_sample import workbook_bytes
+    async def read_xls(limit):
+        return workbook_bytes()
+    xls_file = SimpleNamespace(filename='legacy.xls', read=read_xls, close=close_file)
+    xls_result = finish(preview(file=xls_file, sheet='销售', header_row=None, user=owner))
+    assert xls_result['preview']['fields'][2]['target'] == 'received_amount'
     assert endpoints['/api/v1/imports/{id_}']('batch-a', owner)['id'] == 'batch-a'
-    assert len(endpoints['/api/v1/imports'](owner)['items']) == 2
+    assert len(endpoints['/api/v1/imports'](owner)['items']) == 3
     employee = {'tenant_id': 'tenant-a', 'id': 'another', 'role': 'employee'}
     assert endpoints['/api/v1/imports'](employee)['items'] == []
     from fastapi import HTTPException
