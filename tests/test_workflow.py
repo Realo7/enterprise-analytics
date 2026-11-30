@@ -55,6 +55,11 @@ def test_proposal_approval_isolation_and_idempotency(tmp_path):
     with pytest.raises(HTTPException) as denied:
         endpoints['/api/v1/dashboard/summary'](employee)
     assert denied.value.status_code == 403
+    filtered = endpoints['/api/v1/dashboard/summary'](owner, '2026-01-01', '2026-12-31')
+    assert filtered['period'] == {'start': '2026-01-01', 'end': '2026-12-31'}
+    assert filtered['metrics']['records'] == 0
+    with pytest.raises(HTTPException):
+        endpoints['/api/v1/dashboard/summary'](owner, '2026-12-31', '2026-01-01')
     assert endpoints['/api/v1/field-templates'](other)['items'] == []
     assert endpoints['/api/v1/mapping-proposals'](other)['items'] == []
     with pytest.raises(HTTPException):

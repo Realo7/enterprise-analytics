@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Literal
 from decimal import Decimal, InvalidOperation
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.database import connect
@@ -190,19 +190,28 @@ def install_workflow(api, root, member):
         return {'status': 'committed', 'duplicate': False, 'row_count': len(normalized)}
 
     @api.get('/api/v1/dashboard/summary')
-    def dashboard_summary(user=Depends(member)):
+    def dashboard_summary(user=Depends(member), start: str | None = None, end: str | None = None):
         if user['role'] != 'owner': raise HTTPException(403, '仅老板可查看经营汇总')
         with connect(root) as db: rows = db.execute('SELECT batch_id,created_at,records FROM committed_batches WHERE tenant_id=? ORDER BY created_at DESC', (user['tenant_id'],)).fetchall()
+        if start and len(start) != 10 or end and len(end) != 10:
+            raise HTTPException(422, '日期必须使用YYYY-MM-DD格式')
+        if start and end and start > end:
+            raise HTTPException(422, '开始日期不能晚于结束日期')
         total=0; received=Decimal('0'); orders=Decimal('0'); employees=set(); batches=[]
         for row in rows:
             records=json.loads(row['records']); br=Decimal('0'); bo=Decimal('0')
             for rec in records:
-                total+=1; values=rec['values']; employees.add(values['employee_name']) if values.get('employee_name') else None
+                values=rec['values']
+                business_date = str(values.get('business_date') or '')[:10]
+                if start and (not business_date or business_date < start): continue
+                if end and (not business_date or business_date > end): continue
+                total+=1; employees.add(values['employee_name']) if values.get('employee_name') else None
                 for key in ('received_amount','order_amount'):
                     if values.get(key):
                         try: number=Decimal(values[key])
                         except Exception: continue
                         if key=='received_amount': received+=number; br+=number
                         else: orders+=number; bo+=number
-            batches.append({'batch_id':row['batch_id'],'created_at':row['created_at'],'row_count':len(records),'received_amount':format(br,'f'),'order_amount':format(bo,'f')})
-        return {'status':'ready','data_revision':len(rows),'metrics':{'committed_batches':len(rows),'records':total,'employees':len(employees),'received_amount':format(received,'f'),'order_amount':format(orders,'f')},'batches':batches}
+            if batches and batches[-1]['row_count'] == 0:
+                batches.pop()
+        return {'status':'ready','period':{'start':start,'end':end},'data_revision':len(rows),'metrics':{'committed_batches':sum(1 for b in batches if b['row_count'] > 0),'records':total,'employees':len(employees),'received_amount':format(received,'f'),'order_amount':format(orders,'f')},'batches':batches}
