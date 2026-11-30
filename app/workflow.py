@@ -192,7 +192,7 @@ def install_workflow(api, root, member):
     @api.get('/api/v1/dashboard/summary')
     def dashboard_summary(user=Depends(member)):
         if user['role'] != 'owner': raise HTTPException(403, '仅老板可查看经营汇总')
-        with connect(root) as db: rows = db.execute('SELECT id,created_at,records FROM committed_batches WHERE tenant_id=? ORDER BY created_at DESC', (user['tenant_id'],)).fetchall()
+        with connect(root) as db: rows = db.execute('SELECT batch_id,created_at,records FROM committed_batches WHERE tenant_id=? ORDER BY created_at DESC', (user['tenant_id'],)).fetchall()
         total=0; received=Decimal('0'); orders=Decimal('0'); employees=set(); batches=[]
         for row in rows:
             records=json.loads(row['records']); br=Decimal('0'); bo=Decimal('0')
@@ -204,5 +204,5 @@ def install_workflow(api, root, member):
                         except Exception: continue
                         if key=='received_amount': received+=number; br+=number
                         else: orders+=number; bo+=number
-            batches.append({'batch_id':row['id'],'created_at':row['created_at'],'row_count':len(records),'received_amount':format(br,'f'),'order_amount':format(bo,'f')})
+            batches.append({'batch_id':row['batch_id'],'created_at':row['created_at'],'row_count':len(records),'received_amount':format(br,'f'),'order_amount':format(bo,'f')})
         return {'status':'ready','data_revision':len(rows),'metrics':{'committed_batches':len(rows),'records':total,'employees':len(employees),'received_amount':format(received,'f'),'order_amount':format(orders,'f')},'batches':batches}
