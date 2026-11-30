@@ -37,6 +37,6 @@ def test_all_ports_occupied():
 def test_health_captures_identity_at_startup(tmp_path):
     app = create_app(tmp_path)
     health = next(r.endpoint for r in app.routes if getattr(r, 'path', None) == '/api/v1/health')()
-    assert health['version'] == '0.2.0'
+    assert health['version'] == '0.3.0'
     assert '.xls' in health['supported_formats']
     assert health['build_id'] == source_identity()['build_id']
