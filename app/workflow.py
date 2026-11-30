@@ -188,3 +188,21 @@ def install_workflow(api, root, member):
             db.execute('INSERT INTO audit_logs VALUES(?,?,?,?,?,?)',
                        (secrets.token_hex(16), user['tenant_id'], user['id'], 'import.commit', id_, now))
         return {'status': 'committed', 'duplicate': False, 'row_count': len(normalized)}
+
+    @api.get('/api/v1/dashboard/summary')
+    def dashboard_summary(user=Depends(member)):
+        if user['role'] != 'owner': raise HTTPException(403, '仅老板可查看经营汇总')
+        with connect(root) as db: rows = db.execute('SELECT id,created_at,records FROM committed_batches WHERE tenant_id=? ORDER BY created_at DESC', (user['tenant_id'],)).fetchall()
+        total=0; received=Decimal('0'); orders=Decimal('0'); employees=set(); batches=[]
+        for row in rows:
+            records=json.loads(row['records']); br=Decimal('0'); bo=Decimal('0')
+            for rec in records:
+                total+=1; values=rec['values']; employees.add(values['employee_name']) if values.get('employee_name') else None
+                for key in ('received_amount','order_amount'):
+                    if values.get(key):
+                        try: number=Decimal(values[key])
+                        except Exception: continue
+                        if key=='received_amount': received+=number; br+=number
+                        else: orders+=number; bo+=number
+            batches.append({'batch_id':row['id'],'created_at':row['created_at'],'row_count':len(records),'received_amount':format(br,'f'),'order_amount':format(bo,'f')})
+        return {'status':'ready','data_revision':len(rows),'metrics':{'committed_batches':len(rows),'records':total,'employees':len(employees),'received_amount':format(received,'f'),'order_amount':format(orders,'f')},'batches':batches}

@@ -89,4 +89,4 @@ $('navHistory').onclick = async () => {
     }
   } catch (e) { message(e.message); }
 };
-$('navDashboard').onclick = async () => { try { await request('/dashboard'); view('dashboardPanel'); } catch (e) { message(e.message); } };
+$('navDashboard').onclick = async () => { try { const data = await request('/dashboard/summary'); view('dashboardPanel'); const m = data.metrics; $('dashboardPanel').querySelector('.empty').innerHTML = `<div class="metricCards"><div><b>${m.committed_batches}</b><small>已入库批次</small></div><div><b>${m.records}</b><small>已入库记录</small></div><div><b>${m.employees}</b><small>员工数</small></div><div><b>${m.received_amount}</b><small>实收金额</small></div><div><b>${m.order_amount}</b><small>成交金额</small></div></div><p class="muted">数据版本：${data.data_revision}；当前为批次汇总，不跨批次去重。</p>`; } catch (e) { message(e.message); } };
