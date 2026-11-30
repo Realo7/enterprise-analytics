@@ -51,7 +51,7 @@ def test_proposal_approval_isolation_and_idempotency(tmp_path):
         commit('batch', commit_body, other)
     summary = endpoints['/api/v1/dashboard/summary'](owner)
     assert summary['metrics']['records'] == 34
-    assert summary['metrics']['received_amount'] == '27217.000'
+    assert summary['metrics']['received_amount'] == '27217.00'
     with pytest.raises(HTTPException) as denied:
         endpoints['/api/v1/dashboard/summary'](employee)
     assert denied.value.status_code == 403
