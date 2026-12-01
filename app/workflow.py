@@ -34,6 +34,7 @@ class Commit(BaseModel):
     proposal_id: str
     content_hash: str
     excluded_rows: list[int] = Field(default_factory=list, max_length=5000)
+    business_key_fields: list[Literal['employee_name', 'business_date', 'order_amount', 'received_amount']] = Field(default_factory=list, max_length=4)
 
 
 def install_workflow(api, root, member):
@@ -158,6 +159,17 @@ def install_workflow(api, root, member):
             mapping = json.loads(proposal['body'])['mappings']
             normalized = []
             errors = []
+            existing_keys = set()
+            if body.business_key_fields:
+                previous_rows = db.execute('SELECT records FROM committed_batches WHERE tenant_id=? AND batch_id<>?', (user['tenant_id'], id_)).fetchall()
+                for previous in previous_rows:
+                    for old in json.loads(previous['records']):
+                        old_values = old['values']
+                        key = tuple(old_values.get(field) for field in body.business_key_fields)
+                        if all(value not in (None, '') for value in key):
+                            existing_keys.add(key)
+            seen_keys = set()
+            skipped_duplicates = 0
             for row in records:
                 if row['source_row'] in exclusions:
                     continue
@@ -176,6 +188,15 @@ def install_workflow(api, root, member):
                         except InvalidOperation:
                             errors.append({'row': row['source_row'], 'column': m['column'], 'reason': '金额必须为最多两位小数的有限数字'})
                     values[m['target']] = value
+                if body.business_key_fields:
+                    key = tuple(values.get(field) for field in body.business_key_fields)
+                    if any(value in (None, '') for value in key):
+                        errors.append({'row': row['source_row'], 'reason': '业务键字段不能为空'})
+                        continue
+                    if key in existing_keys or key in seen_keys:
+                        skipped_duplicates += 1
+                        continue
+                    seen_keys.add(key)
                 normalized.append({'source_row': row['source_row'], 'values': values})
             if errors:
                 raise HTTPException(422, {'message': '存在无效金额，未入库', 'errors': errors[:30]})
@@ -187,7 +208,8 @@ def install_workflow(api, root, member):
                         json.dumps(sorted(exclusions)), user['id'], now))
             db.execute('INSERT INTO audit_logs VALUES(?,?,?,?,?,?)',
                        (secrets.token_hex(16), user['tenant_id'], user['id'], 'import.commit', id_, now))
-        return {'status': 'committed', 'duplicate': False, 'row_count': len(normalized)}
+        return {'status': 'committed', 'duplicate': False, 'row_count': len(normalized), 'skipped_duplicates': skipped_duplicates,
+                'business_key_fields': body.business_key_fields}
 
     @api.get('/api/v1/dashboard/summary')
     def dashboard_summary(user=Depends(member), start: str | None = None, end: str | None = None):

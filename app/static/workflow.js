@@ -60,8 +60,11 @@ reviewButton.onclick = async () => {
           try {
             const excludedRows = excluded.value.trim() ? excluded.value.split(/[,，]/).map(s => Number(s.trim())) : [];
             if (excludedRows.some(n => !Number.isInteger(n) || n < 1)) throw new Error('请输入有效原始行号');
-            const result = await request(`/imports/${item.batch_id}/commit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proposal_id: item.id, content_hash: item.content_hash, excluded_rows: excludedRows }) });
-            message(`已入库${result.row_count}行${result.duplicate ? '（此前已提交，本次未重复入库）' : ''}`);
+            const keyText = prompt('可选业务键字段，多个字段用逗号分隔，例如 员工姓名,业务日期。留空则不跨批次去重。', '');
+            const keyNames = {'员工姓名':'employee_name','业务日期':'business_date','成交金额':'order_amount','实收金额':'received_amount'};
+            const businessKeyFields = (keyText || '').split(/[,，]/).map(s => keyNames[s.trim()] || s.trim()).filter(Boolean);
+            const result = await request(`/imports/${item.batch_id}/commit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proposal_id: item.id, content_hash: item.content_hash, excluded_rows: excludedRows, business_key_fields: businessKeyFields }) });
+            message(`已入库${result.row_count}行，跳过重复${result.skipped_duplicates || 0}行${result.duplicate ? '（此前已提交，本次未重复入库）' : ''}`);
           } catch (e) { message(e.message); }
         };
         article.append(excluded, commit);
