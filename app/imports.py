@@ -11,6 +11,7 @@ MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 5000
 MAX_COLUMNS = 100
 ALIASES = {
+    '订单号': 'business_id', '业务流水号': 'business_id', '订单编号': 'business_id',
     '员工': 'employee_name', '业务员': 'employee_name', '销售姓名': 'employee_name',
     '日期': 'business_date', '成交时间': 'business_date',
     '成交额': 'order_amount', '订单金额': 'order_amount',

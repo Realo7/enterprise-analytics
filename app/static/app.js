@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 let selectedFile = null;
 let currentImport = null;
 let currentUser = null;
-const fieldLabels = { employee_name: '员工姓名', business_date: '业务日期', order_amount: '成交金额', received_amount: '实收金额' };
+const fieldLabels = { business_id: '订单/业务编号', employee_name: '员工姓名', business_date: '业务日期', order_amount: '成交金额', received_amount: '实收金额' };
 async function request(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -18,7 +18,14 @@ async function request(path, options = {}) {
 function message(text) { $('status').textContent = text; }
 function reset() {
   view('uploadPanel');
-  token = null; selectedFile = null; $('password').value = ''; $('file').value = '';
+  token = null; currentUser = null; selectedFile = null; $('password').value = ''; $('file').value = '';
+  if ($('navReports')) $('navReports').hidden = true;
+  if ($('reportPanel')) $('reportPanel').hidden = true;
+  if (typeof notes !== 'undefined') notes.value = '';
+  if (typeof reportOutput !== 'undefined') reportOutput.replaceChildren();
+  if (typeof reportHistory !== 'undefined') reportHistory.replaceChildren();
+  if (typeof quotaInfo !== 'undefined') quotaInfo.textContent = '';
+  $('dashboardPanel').querySelector('.empty').replaceChildren();
   $('fileName').textContent = '尚未选择文件'; $('fields').replaceChildren();
   $('samples').replaceChildren(); $('history').replaceChildren(); $('resultPanel').hidden = true;
   $('workspace').hidden = true; $('loginPanel').hidden = false; $('logout').hidden = true;
@@ -56,7 +63,9 @@ $('loginForm').addEventListener('submit', async event => {
     token = result.token; $('password').value = '';
     const me = await request('/me'); currentUser = me; $('identity').textContent = `${me.username} · ${me.role === 'owner' ? '老板' : '员工'}`;
     $('loginPanel').hidden = true; $('workspace').hidden = false; $('logout').hidden = false;
-    $('navDashboard').hidden = me.role !== 'owner'; message('登录成功');
+    $('navDashboard').hidden = me.role !== 'owner';
+    if ($('navReports')) $('navReports').hidden = me.role !== 'owner';
+    message('登录成功');
   } catch (e) { message(e.message); }
 });
 $('logout').onclick = async () => { try { await request('/auth/logout', { method: 'POST' }); } finally { reset(); message('已退出'); } };
@@ -74,7 +83,7 @@ $('preview').onclick = async () => {
   catch (e) { $('resultPanel').hidden = true; message(e.message); }
   finally { $('preview').disabled = false; }
 };
-function view(name) { ['uploadPanel', 'historyPanel', 'dashboardPanel'].forEach(id => $(id).hidden = id !== name); $('resultPanel').hidden = true; }
+function view(name) { ['uploadPanel', 'historyPanel', 'dashboardPanel', 'reportPanel'].forEach(id => { if ($(id)) $(id).hidden = id !== name; }); $('resultPanel').hidden = true; }
 $('navUpload').onclick = () => view('uploadPanel');
 $('navHistory').onclick = async () => {
   view('historyPanel');

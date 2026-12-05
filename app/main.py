@@ -106,7 +106,7 @@ def create_app(data_root: Path | None = None):
                 return {'id': previous['id'], 'duplicate': True, 'preview': result}
             id_ = secrets.token_hex(16)
             now = datetime.now(timezone.utc).isoformat()
-            # Only bounded preview is stored in this milestone, not raw files or business facts.
+            # Keep the bounded preview separate from the private full-file payload.
             db.execute('INSERT INTO imports VALUES(?,?,?,?,?,?,?)',
                        (id_, user['tenant_id'], user['id'], filename, digest, json.dumps(result, ensure_ascii=False), now))
             db.execute('INSERT INTO audit_logs VALUES(?,?,?,?,?,?)',
@@ -141,6 +141,10 @@ def create_app(data_root: Path | None = None):
 
     from app.workflow import install_workflow
     install_workflow(api, root, member)
+    from app.reports import install_reports
+    install_reports(api, root, member)
+    from app.dashboard import install_dashboard
+    install_dashboard(api, root, member)
     static = Path(__file__).parent / 'static'
     api.mount('/static', StaticFiles(directory=static), name='static')
 

@@ -1,13 +1,16 @@
 const workflowControls = document.createElement('div');
 const notes = document.createElement('textarea'); notes.placeholder = '说明金额含义、日期含义和保留字段，提交老板确认'; notes.rows = 3; notes.maxLength = 2000;
+const amountUnit = document.createElement('select');
+for (const title of ['元','万元']) { const option=document.createElement('option'); option.value=title; option.textContent=title; amountUnit.append(option); }
+const unitLabel=document.createElement('label'); unitLabel.textContent='原表金额单位（确认后入库统一为元）'; unitLabel.append(amountUnit);
 const proposeButton = document.createElement('button'); proposeButton.textContent = '提交字段映射审批';
 const aiButton = document.createElement('button'); aiButton.textContent = '用DeepSeek建议字段（发送字段名）';
-workflowControls.append(notes, document.createElement('br'), aiButton, proposeButton);
+workflowControls.append(notes, unitLabel, document.createElement('br'), aiButton, proposeButton);
 $('resultPanel').append(workflowControls);
 proposeButton.onclick = async () => {
   try {
     const mappings = [...$('fields').querySelectorAll('select')].map(el => ({ column: Number(el.dataset.column), target: el.value || null }));
-    await request(`/imports/${currentImport}/mapping-proposals`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mappings, notes: notes.value }) });
+    await request(`/imports/${currentImport}/mapping-proposals`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mappings, notes: notes.value, amount_unit: amountUnit.value }) });
     message('已提交，老板可在字段审批中确认。');
   } catch (e) { message(e.message); }
 };
@@ -37,7 +40,7 @@ reviewButton.onclick = async () => {
     for (const item of data.items) {
       const article = document.createElement('article');
       const text = document.createElement('p');
-      text.textContent = `${item.status === 'approved' ? '已确认' : '待老板确认'} · ${item.body.notes}`;
+      text.textContent = `${item.status === 'approved' ? '已确认' : '待老板确认'} · ${item.body.notes} · 原表金额单位 ${item.body.amount_unit || '历史未声明'}`;
       article.append(text);
       for (const mapping of item.body.mappings) {
         const p = document.createElement('p'); const field = item.body.source_fields.find(f => f.column === mapping.column);
@@ -54,20 +57,28 @@ reviewButton.onclick = async () => {
       }
       reviewPanel.append(article);
       if (item.status === 'approved') {
+        const dataset = document.createElement('input'); dataset.value='default'; dataset.placeholder='数据集名称'; dataset.maxLength=60;
+        const mode=document.createElement('select');
+        for (const [value,label] of [['append','追加数据'],['snapshot','整表替换当前数据集（老板）']]) { const option=document.createElement('option'); option.value=value; option.textContent=label; mode.append(option); }
         const excluded = document.createElement('input'); excluded.placeholder = '排除合计/备注的原始行号，逗号分隔';
         const commit = document.createElement('button'); commit.textContent = '按已确认映射入库本批次';
         commit.onclick = async () => {
           try {
             const excludedRows = excluded.value.trim() ? excluded.value.split(/[,，]/).map(s => Number(s.trim())) : [];
             if (excludedRows.some(n => !Number.isInteger(n) || n < 1)) throw new Error('请输入有效原始行号');
-            const keyText = prompt('可选业务键字段，多个字段用逗号分隔，例如 员工姓名,业务日期。留空则不跨批次去重。', '');
-            const keyNames = {'员工姓名':'employee_name','业务日期':'business_date','成交金额':'order_amount','实收金额':'received_amount'};
+            const keyText = prompt('业务键字段用逗号分隔，例如 订单编号。请使用能唯一标识业务的字段。留空按独立记录追加。', '');
+            if (keyText === null) return;
+            const keyNames = {'订单编号':'business_id','订单/业务编号':'business_id','员工姓名':'employee_name','业务日期':'business_date','成交金额':'order_amount','实收金额':'received_amount'};
             const businessKeyFields = (keyText || '').split(/[,，]/).map(s => keyNames[s.trim()] || s.trim()).filter(Boolean);
-            const result = await request(`/imports/${item.batch_id}/commit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proposal_id: item.id, content_hash: item.content_hash, excluded_rows: excludedRows, business_key_fields: businessKeyFields }) });
+            const body={proposal_id: item.id, content_hash: item.content_hash, excluded_rows: excludedRows, business_key_fields: businessKeyFields, dataset:dataset.value,mode:mode.value};
+            const preview=await request(`/imports/${item.batch_id}/commit`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,dry_run:true})});
+            if (preview.duplicate) return message(`该批次此前已入库${preview.row_count}行。`);
+            if (!confirm(`本次新增${preview.row_count}行，跳过${preview.skipped_duplicates}行，替换${preview.replaced_batches}个有效批次。确认提交？`)) return;
+            const result = await request(`/imports/${item.batch_id}/commit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({...body,expected_revision:preview.expected_revision}) });
             message(`已入库${result.row_count}行，跳过重复${result.skipped_duplicates || 0}行${result.duplicate ? '（此前已提交，本次未重复入库）' : ''}`);
           } catch (e) { message(e.message); }
         };
-        article.append(excluded, commit);
+        article.append(dataset, mode, excluded, commit);
       }
     }
   } catch (e) { message(e.message); }

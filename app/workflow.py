@@ -9,17 +9,36 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.database import connect
+from app.analytics import active_batches, business_date, initialize_analytics, summarize
+
+
+def canonical_values(values):
+    result = dict(values)
+    if result.get('business_date'):
+        parsed = business_date(result['business_date'])
+        if parsed:
+            result['business_date'] = parsed.isoformat()
+    for field in ('received_amount', 'order_amount'):
+        if result.get(field) not in (None, ''):
+            try:
+                amount = Decimal(str(result[field]))
+                if amount.is_finite() and amount.adjusted() <= 14:
+                    result[field] = format(amount, '.2f')
+            except InvalidOperation:
+                pass
+    return result
 
 
 class Mapping(BaseModel):
     model_config = ConfigDict(extra='forbid')
     column: int = Field(ge=1, le=100)
-    target: Literal['employee_name', 'business_date', 'order_amount', 'received_amount'] | None
+    target: Literal['business_id', 'employee_name', 'business_date', 'order_amount', 'received_amount'] | None
 
 
 class Proposal(BaseModel):
     mappings: list[Mapping] = Field(min_length=1, max_length=100)
     notes: str = Field(min_length=1, max_length=2000)
+    amount_unit: Literal['元', '万元'] = '元'
 
 
 class Approval(BaseModel):
@@ -34,7 +53,11 @@ class Commit(BaseModel):
     proposal_id: str
     content_hash: str
     excluded_rows: list[int] = Field(default_factory=list, max_length=5000)
-    business_key_fields: list[Literal['employee_name', 'business_date', 'order_amount', 'received_amount']] = Field(default_factory=list, max_length=4)
+    business_key_fields: list[Literal['business_id', 'employee_name', 'business_date', 'order_amount', 'received_amount']] = Field(default_factory=list, max_length=5)
+    dataset: str = Field(default='default', pattern=r'^[\w\-]{1,60}$')
+    mode: Literal['append', 'snapshot'] = 'append'
+    dry_run: bool = False
+    expected_revision: str | None = None
 
 
 def install_workflow(api, root, member):
@@ -54,6 +77,7 @@ def install_workflow(api, root, member):
           commit_hash TEXT NOT NULL, records TEXT NOT NULL, excluded_rows TEXT NOT NULL,
           created_by TEXT NOT NULL, created_at TEXT NOT NULL);
           INSERT OR IGNORE INTO schema_versions VALUES(2);''')
+        initialize_analytics(db)
 
     def batch(db, id_, user):
         row = db.execute('SELECT * FROM imports WHERE id=? AND tenant_id=?', (id_, user['tenant_id'])).fetchone()
@@ -121,7 +145,7 @@ def install_workflow(api, root, member):
             if row['status'] == 'pending':
                 db.execute('INSERT INTO audit_logs VALUES(?,?,?,?,?,?)',
                            (secrets.token_hex(16), user['tenant_id'], user['id'], 'mapping.approve', id_, datetime.now(timezone.utc).isoformat()))
-        return {'status': 'approved', 'message': '字段模板已保存；业务公式与正式入库尚未开放'}
+        return {'status': 'approved', 'message': '字段模板已保存，可核对入库预览'}
 
     @api.get('/api/v1/field-templates')
     def templates(user=Depends(member)):
@@ -147,28 +171,39 @@ def install_workflow(api, root, member):
             if not payload:
                 raise HTTPException(422, '旧预览没有全量数据，请重新上传原文件')
             records = json.loads(payload['records'])
+            if body.mode == 'snapshot' and user['role'] != 'owner':
+                raise HTTPException(403, '整表替换由老板确认提交')
+            if len(set(body.business_key_fields)) != len(body.business_key_fields):
+                raise HTTPException(422, '业务键字段不能重复')
             exclusions = set(body.excluded_rows)
             if not exclusions.issubset({r['source_row'] for r in records}):
                 raise HTTPException(422, '排除行不在数据范围内')
             digest = hashlib.sha256(json.dumps([body.proposal_id, body.content_hash, sorted(exclusions)]).encode()).hexdigest()
+            if body.business_key_fields or body.dataset != 'default' or body.mode != 'append':
+                digest = hashlib.sha256(json.dumps([digest, sorted(body.business_key_fields), body.dataset, body.mode]).encode()).hexdigest()
             existing = db.execute('SELECT * FROM committed_batches WHERE batch_id=?', (id_,)).fetchone()
             if existing:
                 if existing['commit_hash'] != digest:
                     raise HTTPException(409, '该批次已入库，暂不支持覆盖；请走后续更正流程')
                 return {'status': 'committed', 'duplicate': True, 'row_count': len(json.loads(existing['records']))}
-            mapping = json.loads(proposal['body'])['mappings']
+            proposal_config = json.loads(proposal['body'])
+            mapping = proposal_config['mappings']
+            multiplier = Decimal(10000) if proposal_config.get('amount_unit') == '万元' else Decimal(1)
             normalized = []
             errors = []
-            existing_keys = set()
-            if body.business_key_fields:
-                previous_rows = db.execute('SELECT records FROM committed_batches WHERE tenant_id=? AND batch_id<>?', (user['tenant_id'], id_)).fetchall()
+            previous_rows = active_batches(db, user['tenant_id'], body.dataset)
+            revision = summarize(previous_rows)['data_revision']
+            if body.expected_revision and body.expected_revision != revision:
+                raise HTTPException(409, '已有数据发生变化，请重新预览入库影响')
+            existing_keys = {}
+            if body.business_key_fields and body.mode == 'append':
                 for previous in previous_rows:
                     for old in json.loads(previous['records']):
-                        old_values = old['values']
+                        old_values = canonical_values(old['values'])
                         key = tuple(old_values.get(field) for field in body.business_key_fields)
                         if all(value not in (None, '') for value in key):
-                            existing_keys.add(key)
-            seen_keys = set()
+                            existing_keys[key] = old_values
+            seen_keys = {}
             skipped_duplicates = 0
             for row in records:
                 if row['source_row'] in exclusions:
@@ -182,58 +217,58 @@ def install_workflow(api, root, member):
                     if m['target'] in ('order_amount', 'received_amount') and raw:
                         try:
                             number = Decimal(raw)
-                            if not number.is_finite() or number.as_tuple().exponent < -2:
+                            if not number.is_finite() or number.as_tuple().exponent < -2 or number.adjusted() > 14:
                                 raise InvalidOperation
-                            value = format(number, 'f')
+                            value = format(number * multiplier, '.2f')
                         except InvalidOperation:
                             errors.append({'row': row['source_row'], 'column': m['column'], 'reason': '金额必须为最多两位小数的有限数字'})
                     values[m['target']] = value
+                    if m['target'] == 'business_date' and value:
+                        parsed = business_date(value)
+                        if parsed is None:
+                            errors.append({'row': row['source_row'], 'reason': '业务日期无效'})
+                        else:
+                            values[m['target']] = parsed.isoformat()
                 if body.business_key_fields:
                     key = tuple(values.get(field) for field in body.business_key_fields)
                     if any(value in (None, '') for value in key):
                         errors.append({'row': row['source_row'], 'reason': '业务键字段不能为空'})
                         continue
                     if key in existing_keys or key in seen_keys:
+                        old_values = existing_keys.get(key, seen_keys.get(key))
+                        if old_values != values:
+                            errors.append({'row': row['source_row'], 'reason': '相同业务键的记录内容冲突，请核对或由老板整表替换'})
+                            continue
                         skipped_duplicates += 1
                         continue
-                    seen_keys.add(key)
+                    seen_keys[key] = values
                 normalized.append({'source_row': row['source_row'], 'values': values})
             if errors:
-                raise HTTPException(422, {'message': '存在无效金额，未入库', 'errors': errors[:30]})
-            if not normalized:
+                raise HTTPException(422, {'message': '存在无效字段或业务键冲突，未入库', 'errors': errors[:30]})
+            if not normalized and not skipped_duplicates:
                 raise HTTPException(422, '没有可入库记录')
+            if body.dry_run:
+                return {'status': 'preview', 'row_count': len(normalized), 'skipped_duplicates': skipped_duplicates,
+                        'replaced_batches': len(previous_rows) if body.mode == 'snapshot' else 0,
+                        'expected_revision': revision, 'mode': body.mode, 'dataset': body.dataset}
             now = datetime.now(timezone.utc).isoformat()
             db.execute('INSERT INTO committed_batches VALUES(?,?,?,?,?,?,?,?)',
                        (id_, user['tenant_id'], body.proposal_id, digest, json.dumps(normalized, ensure_ascii=False),
                         json.dumps(sorted(exclusions)), user['id'], now))
+            if body.mode == 'snapshot':
+                for previous in previous_rows:
+                    db.execute('INSERT INTO batch_policies VALUES(?,?,?,?,?,?) ON CONFLICT(batch_id) DO UPDATE SET active=0',
+                               (previous['batch_id'], user['tenant_id'], body.dataset, 'append', 0, '{}'))
+            db.execute('INSERT INTO batch_policies VALUES(?,?,?,?,?,?)',
+                       (id_, user['tenant_id'], body.dataset, body.mode, 1, json.dumps(body.model_dump())))
             db.execute('INSERT INTO audit_logs VALUES(?,?,?,?,?,?)',
                        (secrets.token_hex(16), user['tenant_id'], user['id'], 'import.commit', id_, now))
         return {'status': 'committed', 'duplicate': False, 'row_count': len(normalized), 'skipped_duplicates': skipped_duplicates,
                 'business_key_fields': body.business_key_fields}
 
     @api.get('/api/v1/dashboard/summary')
-    def dashboard_summary(user=Depends(member), start: str | None = None, end: str | None = None):
-        if user['role'] != 'owner': raise HTTPException(403, '仅老板可查看经营汇总')
-        with connect(root) as db: rows = db.execute('SELECT batch_id,created_at,records FROM committed_batches WHERE tenant_id=? ORDER BY created_at DESC', (user['tenant_id'],)).fetchall()
-        if start and len(start) != 10 or end and len(end) != 10:
-            raise HTTPException(422, '日期必须使用YYYY-MM-DD格式')
-        if start and end and start > end:
-            raise HTTPException(422, '开始日期不能晚于结束日期')
-        total=0; received=Decimal('0'); orders=Decimal('0'); employees=set(); batches=[]
-        for row in rows:
-            records=json.loads(row['records']); br=Decimal('0'); bo=Decimal('0')
-            for rec in records:
-                values=rec['values']
-                business_date = str(values.get('business_date') or '')[:10]
-                if start and (not business_date or business_date < start): continue
-                if end and (not business_date or business_date > end): continue
-                total+=1; employees.add(values['employee_name']) if values.get('employee_name') else None
-                for key in ('received_amount','order_amount'):
-                    if values.get(key):
-                        try: number=Decimal(values[key])
-                        except Exception: continue
-                        if key=='received_amount': received+=number; br+=number
-                        else: orders+=number; bo+=number
-            if batches and batches[-1]['row_count'] == 0:
-                batches.pop()
-        return {'status':'ready','period':{'start':start,'end':end},'data_revision':len(rows),'metrics':{'committed_batches':sum(1 for b in batches if b['row_count'] > 0),'records':total,'employees':len(employees),'received_amount':format(received,'f'),'order_amount':format(orders,'f')},'batches':batches}
+    def dashboard_summary(user=Depends(member), start: str | None = None, end: str | None = None, dataset: str = 'default'):
+        if user['role'] != 'owner':
+            raise HTTPException(403, '仅老板可查看经营汇总')
+        with connect(root) as db:
+            return summarize(active_batches(db, user['tenant_id'], dataset), start, end)

@@ -3,3 +3,5 @@
 .metricCards{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin:20px 0}.metricCards div{background:#f4f8fa;border-radius:8px;padding:18px}.metricCards b{display:block;font-size:24px;color:#176f78}.metricCards small{color:#687f94}
 
 .periodFilter{display:flex;gap:16px;align-items:end;flex-wrap:wrap;margin:16px 0}.periodFilter input{width:180px;margin-bottom:0}
+
+.trendCanvas{width:100%;height:240px;background:#f7fafb;border-radius:8px}select,textarea{font:inherit;padding:10px;border:1px solid #cdd8e4;border-radius:6px;max-width:100%}textarea{width:100%}.metricCards{grid-template-columns:repeat(5,minmax(0,1fr))}#reportPanel pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7fb;padding:18px;font-size:12px}#reportPanel h3{border-top:1px solid #e5ebf1;padding-top:20px}#reportPanel button{margin:5px}input[type=checkbox]{width:auto}article{padding:18px 0;border-bottom:1px solid #dce5ee}@media(max-width:800px){.metricCards{grid-template-columns:repeat(2,minmax(0,1fr))}}

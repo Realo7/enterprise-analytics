@@ -1,0 +1,148 @@
+"""Deterministic facts shared by dashboards and immutable report snapshots."""
+import hashlib
+import calendar
+import json
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+
+from fastapi import HTTPException
+
+METRICS = {'records': '记录数', 'received_amount': '实收金额', 'order_amount': '成交金额'}
+
+
+def business_date(value):
+    if not value:
+        return None
+    text = str(value).strip().replace('/', '-').replace('年', '-').replace('月', '-').replace('日', '')
+    try:
+        return datetime.fromisoformat(text).date()
+    except ValueError:
+        try:
+            return datetime.strptime(text.split(' ')[0], '%Y-%m-%d').date()
+        except ValueError:
+            return None
+
+
+def period(start, end):
+    try:
+        first = date.fromisoformat(start) if start else None
+        last = date.fromisoformat(end) if end else None
+    except (ValueError, TypeError):
+        raise HTTPException(422, '请输入有效的业务日期') from None
+    if first and last and first > last:
+        raise HTTPException(422, '开始日期不能晚于结束日期')
+    if first and last and (last - first).days > 3660:
+        raise HTTPException(422, '一次最多查询十年')
+    return first, last
+
+
+def initialize_analytics(db):
+    db.executescript('''CREATE TABLE IF NOT EXISTS batch_policies(
+        batch_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, dataset TEXT NOT NULL,
+        mode TEXT NOT NULL, active INTEGER NOT NULL, options TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS operating_reports(
+        id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, request_id TEXT NOT NULL,
+        request_hash TEXT NOT NULL, status TEXT NOT NULL, engine TEXT NOT NULL,
+        snapshot TEXT NOT NULL, result TEXT, error TEXT, created_at TEXT NOT NULL,
+        quota_month TEXT NOT NULL, charged INTEGER NOT NULL,
+        UNIQUE(tenant_id, request_id));
+        CREATE TABLE IF NOT EXISTS report_schedules(
+        tenant_id TEXT PRIMARY KEY, dataset TEXT NOT NULL, enabled INTEGER NOT NULL,
+        use_ai INTEGER NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS dashboard_layouts(
+        tenant_id TEXT NOT NULL, dataset TEXT NOT NULL, version INTEGER NOT NULL,
+        layout TEXT NOT NULL, PRIMARY KEY(tenant_id,dataset));
+        INSERT OR IGNORE INTO schema_versions VALUES(3);''')
+
+
+def active_batches(db, tenant_id, dataset='default'):
+    return db.execute('''SELECT c.* FROM committed_batches c
+        LEFT JOIN batch_policies p ON p.batch_id=c.batch_id AND p.tenant_id=c.tenant_id
+        WHERE c.tenant_id=? AND COALESCE(p.active,1)=1 AND COALESCE(p.dataset,'default')=?
+        ORDER BY c.created_at,c.batch_id''', (tenant_id, dataset)).fetchall()
+
+
+def summarize(rows, start=None, end=None):
+    first, last = period(start, end)
+    totals = {'records': 0, 'received_amount': Decimal(0), 'order_amount': Decimal(0)}
+    counts = {'received_amount': 0, 'order_amount': 0}
+    employees, batches, daily = set(), [], {}
+    excluded_dates = 0
+    invalid_values = 0
+    revision = hashlib.sha256()
+    for batch in rows:
+        revision.update((batch['batch_id'] + batch['commit_hash']).encode())
+        batch_count = 0
+        for record in json.loads(batch['records']):
+            values = record['values']
+            day = business_date(values.get('business_date'))
+            if day is None:
+                excluded_dates += 1
+                if first or last:
+                    continue
+            if day and ((first and day < first) or (last and day > last)):
+                continue
+            totals['records'] += 1
+            batch_count += 1
+            if values.get('employee_name'):
+                employees.add(values['employee_name'])
+            if day:
+                point = daily.setdefault(day.isoformat(), {'received_amount': Decimal(0), 'order_amount': Decimal(0), 'records': 0})
+                point['records'] += 1
+            for key in counts:
+                if values.get(key) is None or values.get(key) == '':
+                    continue
+                try:
+                    number = Decimal(str(values[key]))
+                    if not number.is_finite():
+                        raise InvalidOperation
+                except InvalidOperation:
+                    invalid_values += 1
+                    continue
+                totals[key] += number
+                counts[key] += 1
+                if day:
+                    point[key] += number
+        if batch_count:
+            batches.append({'batch_id': batch['batch_id'], 'row_count': batch_count, 'created_at': batch['created_at'], 'proposal_id': batch['proposal_id']})
+    metrics = {'records': totals['records'], 'employees': len(employees), 'committed_batches': len(batches)}
+    for key in counts:
+        metrics[key] = format(totals[key], '.2f') if counts[key] else None
+    series = [{'date': day, 'records': item['records'], 'received_amount': format(item['received_amount'], '.2f'),
+               'order_amount': format(item['order_amount'], '.2f')} for day, item in sorted(daily.items())]
+    return {'metrics': metrics, 'batches': batches, 'trend': series,
+            'data_revision': revision.hexdigest()[:16], 'quality': {'undated_records': excluded_dates, 'invalid_amounts': invalid_values,
+            'amount_observations': counts}, 'period': {'start': start, 'end': end}, 'status': 'ready'}
+
+
+def fact_pack(rows, start, end, dataset):
+    first, last = period(start, end)
+    if not first or not last:
+        raise HTTPException(422, '报告需要完整的开始日期和结束日期')
+    if first.year < 2:
+        raise HTTPException(422, '该日期范围无法计算历史对比')
+    current = summarize(rows, start, end)
+    days = (last - first).days + 1
+    previous_end = first - timedelta(days=1)
+    previous_start = previous_end - timedelta(days=days - 1)
+    previous = summarize(rows, previous_start.isoformat(), previous_end.isoformat())
+    def prior_year(day):
+        return day.replace(year=day.year-1, day=min(day.day, calendar.monthrange(day.year-1, day.month)[1]))
+    year_previous = summarize(rows, prior_year(first).isoformat(), prior_year(last).isoformat())
+    facts = []
+    for key, label in METRICS.items():
+        value, old = current['metrics'][key], previous['metrics'][key]
+        if key == 'records':
+            value, old = str(value), str(old) if previous['metrics']['records'] else None
+        delta = format(Decimal(value) - Decimal(old), '.2f') if value is not None and old is not None else None
+        change = format((Decimal(value) - Decimal(old)) / abs(Decimal(old)) * 100, '.2f') if delta is not None and Decimal(old) else None
+        yearly = year_previous['metrics'][key]
+        if key == 'records':
+            yearly = str(yearly) if year_previous['metrics']['records'] else None
+        year_delta = format(Decimal(value)-Decimal(yearly), '.2f') if value is not None and yearly is not None else None
+        year_change = format((Decimal(value)-Decimal(yearly))/abs(Decimal(yearly))*100, '.2f') if year_delta is not None and Decimal(yearly) else None
+        facts.append({'id': key, 'label': label, 'value': value, 'previous': old, 'delta': delta,
+                      'change_pct': change, 'year_previous': yearly, 'year_delta': year_delta, 'year_change_pct': year_change,
+                      'unit': '条' if key == 'records' else '客户确认金额单位'})
+    return {'dataset': dataset, 'current': current, 'previous_period': previous['period'], 'facts': facts,
+            'year_previous_period': year_previous['period'], 'comparison': '前一等长周期及去年同期', 'metric_version': '1.1'}
