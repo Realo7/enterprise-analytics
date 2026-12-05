@@ -11,7 +11,7 @@ async function request(path, options = {}) {
   const data = await response.json();
   if (!response.ok) {
     if (response.status === 401 && token) reset();
-    throw new Error(typeof data.detail === 'string' ? data.detail : (data.detail?.message || '请求无效，请检查输入'));
+    throw new Error(typeof data.detail === 'string' ? data.detail : Array.isArray(data.detail) ? data.detail.map(item=>item.msg).slice(0,4).join('；') : (data.detail?.message || '参数无效或服务返回错误'));
   }
   return data;
 }
@@ -20,6 +20,9 @@ function reset() {
   view('uploadPanel');
   token = null; currentUser = null; selectedFile = null; $('password').value = ''; $('file').value = '';
   if ($('navReports')) $('navReports').hidden = true;
+  if ($('navIndustry')) $('navIndustry').hidden = true;
+  document.body.classList.remove('screenMode');
+  document.dispatchEvent(new Event('sessionReset'));
   if ($('reportPanel')) $('reportPanel').hidden = true;
   if (typeof notes !== 'undefined') notes.value = '';
   if (typeof reportOutput !== 'undefined') reportOutput.replaceChildren();
@@ -65,6 +68,8 @@ $('loginForm').addEventListener('submit', async event => {
     $('loginPanel').hidden = true; $('workspace').hidden = false; $('logout').hidden = false;
     $('navDashboard').hidden = me.role !== 'owner';
     if ($('navReports')) $('navReports').hidden = me.role !== 'owner';
+    if ($('navIndustry')) $('navIndustry').hidden = me.role !== 'owner';
+    if ($('industryFromUpload')) $('industryFromUpload').hidden = me.role !== 'owner';
     message('登录成功');
   } catch (e) { message(e.message); }
 });
@@ -83,7 +88,7 @@ $('preview').onclick = async () => {
   catch (e) { $('resultPanel').hidden = true; message(e.message); }
   finally { $('preview').disabled = false; }
 };
-function view(name) { ['uploadPanel', 'historyPanel', 'dashboardPanel', 'reportPanel'].forEach(id => { if ($(id)) $(id).hidden = id !== name; }); $('resultPanel').hidden = true; }
+function view(name) { ['uploadPanel', 'historyPanel', 'dashboardPanel', 'reportPanel', 'industryPanel'].forEach(id => { if ($(id)) $(id).hidden = id !== name; }); $('resultPanel').hidden = true; }
 $('navUpload').onclick = () => view('uploadPanel');
 $('navHistory').onclick = async () => {
   view('historyPanel');

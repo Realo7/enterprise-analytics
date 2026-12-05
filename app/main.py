@@ -159,6 +159,8 @@ def create_app(data_root: Path | None = None):
     install_reports(api, root, member)
     from app.dashboard import install_dashboard
     install_dashboard(api, root, member)
+    from app.industry import install_industry
+    install_industry(api, root, member)
     static = Path(__file__).parent / 'static'
     api.mount('/static', StaticFiles(directory=static), name='static')
 

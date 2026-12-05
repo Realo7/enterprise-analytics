@@ -44,13 +44,13 @@ function lineChart(ctx,points,valueKey,color) {
   const {w,h,top,bottom,left,right}=chartBase(ctx);
   const valid=points.filter(p=>p[valueKey]!==null && Number.isFinite(Number(p[valueKey])));
   if(!valid.length){ctx.fillText('暂无有效数据',left,h/2);return;}
-  const maximum=Math.max(1,...valid.map(p=>Math.abs(Number(p[valueKey]))));
-  const positions=valid.map((p,i)=>[left+i*(right-left)/Math.max(1,valid.length-1),bottom-Number(p[valueKey])/maximum*(bottom-top)]);
+  const maximum=Math.max(1,...valid.map(p=>Number(p[valueKey]))),minimum=Math.min(0,...valid.map(p=>Number(p[valueKey])));
+  const positions=valid.map((p,i)=>[left+i*(right-left)/Math.max(1,valid.length-1),bottom-(Number(p[valueKey])-minimum)/(maximum-minimum)*(bottom-top)]);
   const gradient=ctx.createLinearGradient(0,top,0,bottom);gradient.addColorStop(0,color+'40');gradient.addColorStop(1,color+'00');
   ctx.beginPath();ctx.moveTo(positions[0][0],bottom);positions.forEach(([x,y])=>ctx.lineTo(x,y));ctx.lineTo(positions.at(-1)[0],bottom);ctx.closePath();ctx.fillStyle=gradient;ctx.fill();
   ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();positions.forEach(([x,y],i)=>{if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);});ctx.stroke();
   if(valid.length===1){ctx.beginPath();ctx.arc(...positions[0],3,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();}
-  ctx.fillStyle='#afc6df';ctx.fillText(maximum.toFixed(1),0,top+4);ctx.fillText('0',24,bottom+4);
+  ctx.fillStyle='#afc6df';ctx.fillText(maximum.toFixed(1),0,top+4);ctx.fillText(String(minimum),8,bottom+4);
   ctx.fillText(valid[0].date || valid[0].name,left,h-8);ctx.textAlign='right';ctx.fillText(valid.at(-1).date || valid.at(-1).name,right,h-8);ctx.textAlign='left';
 }
 function barChart(ctx,items,key,color) {
@@ -58,7 +58,7 @@ function barChart(ctx,items,key,color) {
   const {w,h}=chartSize(ctx);ctx.clearRect(0,0,w,h);ctx.font='12px Microsoft YaHei';
   const values=[...items].sort((a,b)=>Number(b[key]||0)-Number(a[key]||0)).slice(0,7);
   if(!values.length){ctx.fillStyle='#b0c6dc';ctx.fillText('暂无分类数据',20,h/2);return;}
-  const max=Math.max(1,...values.map(p=>Number(p[key]||0)));
+  const max=Math.max(1,...values.map(p=>Number(p[key]||0))),min=Math.min(0,...values.map(p=>Number(p[key]||0)));
   const labelWidth=Math.min(140,w*.32),right=w-42,row=(h-16)/values.length;
   values.forEach((p,i)=>{
     const y=8+i*row;const barHeight=Math.min(18,row*.5);
@@ -66,7 +66,9 @@ function barChart(ctx,items,key,color) {
     while(ctx.measureText(label).width>labelWidth-14 && label.length>1)label=label.slice(0,-1);
     if(label!==p.name)label+='…';ctx.fillText(label,0,y+barHeight);
     ctx.fillStyle='#16384f';ctx.fillRect(labelWidth,y+3,right-labelWidth,barHeight);
-    ctx.fillStyle=color;ctx.fillRect(labelWidth,y+3,Number(p[key]||0)/max*(right-labelWidth),barHeight);
+    const zero=labelWidth+(0-min)/(max-min)*(right-labelWidth);
+    const endpoint=labelWidth+(Number(p[key]||0)-min)/(max-min)*(right-labelWidth);
+    ctx.fillStyle=Number(p[key]||0)<0?'#e97f95':color;ctx.fillRect(Math.min(zero,endpoint),y+3,Math.max(0,Math.abs(endpoint-zero)),barHeight);
     ctx.fillStyle='#e0effa';ctx.textAlign='right';ctx.fillText(String(p[key]??'—'),w-2,y+barHeight);ctx.textAlign='left';
   });
 }
@@ -93,6 +95,13 @@ async function refreshDashboard() {
     if($('dashboardStart').value)query.set('start',$('dashboardStart').value);
     if($('dashboardEnd').value)query.set('end',$('dashboardEnd').value);
     if(materialSelect.value)query.set('material',materialSelect.value);
+    if((datasetInput.value || '').startsWith('ai-')){
+      const result=await request(`/industry-results?${query}`);
+      if(!token || ownerId!==currentUser?.id)return;
+      if(!result.available)throw new Error('该行业数据集尚无分析结果，请先在AI行业分析中确认方案并分析');
+      renderIndustryDashboard(result);return;
+    }
+    layoutButton.hidden=false;materialLabel.hidden=false;
     const data=await request(`/dashboard/summary?${query}`);
     if(!token || ownerId!==currentUser?.id)return;
     const selected=materialSelect.value;materialSelect.replaceChildren(new Option('全部物料',''));
@@ -152,3 +161,39 @@ layoutButton.onclick=async()=>{
     };panel.append(save);$('dashboardPanel').querySelector('.empty').replaceChildren(panel);
   }catch(e){message(e.message);}
 };
+
+function renderIndustryDashboard(data){
+  document.body.classList.add('screenMode');view('dashboardPanel');
+  if(typeof reviewPanel!=='undefined')reviewPanel.hidden=true;
+  layoutButton.hidden=true;materialLabel.hidden=true;
+  $('dashboardPanel').querySelector('h2').textContent=data.industry+' · 分析中心';
+  const content=$('dashboardPanel').querySelector('.empty');content.className='empty screenContent';chartObserver.disconnect();content.replaceChildren();
+  content.append(element('p',`${data.row_count}条记录 · 口径 ${data.plan_hash.slice(0,12)} · 本次源批次 ${data.source_batch.slice(0,8)}`,'screenTimestamp'));
+  const cards=element('div',undefined,'screenMetrics');
+  for(const m of data.metrics){const card=element('div',undefined,'screenMetric');card.append(element('small',m.label),element('b',m.grouped?'按组分析':m.value===null?'—':m.value+m.unit));cards.append(card);}content.append(cards);
+  content.append(element('p','指标按已确认口径由程序计算。缺失和非数字不补零，分母合计为零时无结果；分组指标不自动跨组汇总。'+(data.excluded_dates?` ${data.excluded_dates}条日期无效记录未纳入。`:''),'screenExplanation'));
+  const grid=element('div',undefined,'screenGrid');grid.classList.toggle('productionGrid',data.metrics.length>3);content.append(grid);
+  const details=document.createElement('details');details.append(element('summary','查看指标口径与结果明细'));
+  for(const m of data.metrics){
+    const ctx=chartCanvas(grid,m.label+(m.unit?' · '+m.unit:''));
+    const points=m.grouped?m.groups:m.value===null?[]:[{name:'本批次',value:m.value}];
+    if(!m.grouped && m.daily_points?.length)lineChart(ctx,m.daily_points,'value','#37d8ef');
+    else if(!m.grouped)industryStatistic(ctx,m);
+    else if(m.date_group)lineChart(ctx,points,'value','#37d8ef');else barChart(ctx,points,'value','#4c9cff');
+    details.append(element('h3',m.label),element('p','实际计算：'+m.formula),element('p',m.description),element('p',`有效${m.valid_rows}行，缺失或无效${m.invalid_rows}行。${m.grouped?'图表展示前7组，日期图展示有效日期点；下表最多500组。':''}${m.truncated_groups?'已截断'+m.truncated_groups+'组。':''}`));
+    const table=document.createElement('table');table.append(tableRow(['范围','结果','单位','有效行数','无效行数']));
+    for(const point of m.grouped?m.groups:[{name:'本批次',value:m.value,valid_rows:m.valid_rows,invalid_rows:m.invalid_rows}])table.append(tableRow([point.name,point.value??'无结果',m.unit,point.valid_rows,point.invalid_rows]));details.append(table);
+  }
+  content.append(details);
+}
+
+function industryStatistic(ctx,metric){
+  ctx.canvas.draw=()=>industryStatistic(ctx,metric);
+  const {w,h}=chartSize(ctx);ctx.clearRect(0,0,w,h);ctx.textAlign='center';
+  ctx.fillStyle='#46def1';ctx.font=`${Math.min(48,w/10)}px Microsoft YaHei`;
+  ctx.fillText(metric.value===null?'无有效结果':metric.value+metric.unit,w/2,h*.45);
+  ctx.fillStyle='#9db8d2';ctx.font='12px Microsoft YaHei';
+  ctx.fillText(`有效 ${metric.valid_rows} 行 · 缺失或无效 ${metric.invalid_rows} 行`,w/2,h*.45+32);
+  const formula=metric.formula || '';ctx.fillText(formula.length>35?formula.slice(0,35)+'…':formula,w/2,h*.45+58);
+  ctx.textAlign='left';
+}
