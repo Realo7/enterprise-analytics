@@ -8,19 +8,25 @@ from app.database import connect
 
 
 class Card(BaseModel):
-    metric: Literal['received_amount', 'order_amount', 'records', 'employees', 'committed_batches']
+    metric: Literal['received_amount', 'order_amount', 'records', 'employees', 'committed_batches',
+                    'avg_loss_rate', 'materials', 'departments', 'manufacturers', 'rate_observations',
+                    'inbound_quantity', 'outbound_quantity', 'loss_quantity']
     title: str = Field(min_length=1, max_length=30)
 
 
 class Layout(BaseModel):
     dataset: str = Field(default='default', pattern=r'^[\w\-]{1,60}$')
     version: int = Field(ge=0)
-    cards: list[Card] = Field(min_length=1, max_length=5)
+    cards: list[Card] = Field(min_length=1, max_length=6)
 
 
 DEFAULT = [{'metric': key, 'title': title} for key, title in [
     ('received_amount','实收金额'), ('order_amount','成交金额'), ('records','记录数'),
     ('employees','员工数'), ('committed_batches','有效批次')]]
+
+PRODUCTION = [{'metric': key, 'title': title} for key, title in [
+    ('avg_loss_rate','平均单据损耗率'), ('records','生产单据'), ('materials','物料种类'),
+    ('departments','生产部门'), ('manufacturers','生产厂家'), ('rate_observations','有效损耗率单据')]]
 
 
 def install_dashboard(api, root, member):
@@ -29,12 +35,19 @@ def install_dashboard(api, root, member):
             raise HTTPException(403, '仅老板可设置大屏')
 
     @api.get('/api/v1/dashboard/layout')
-    def get_layout(dataset: str = 'default', user=Depends(member)):
+    def get_layout(dataset: str = 'default', profile: Literal['sales','production'] = 'sales', user=Depends(member)):
         owner(user)
         with connect(root) as db:
             row = db.execute('SELECT * FROM dashboard_layouts WHERE tenant_id=? AND dataset=?', (user['tenant_id'], dataset)).fetchone()
+        default = PRODUCTION if profile == 'production' else DEFAULT
+        cards = json.loads(row['layout']) if row else default
+        allowed = {card['metric'] for card in default}
+        if profile == 'production':
+            allowed.update(('inbound_quantity', 'outbound_quantity', 'loss_quantity'))
+        if any(card['metric'] not in allowed for card in cards):
+            cards = default
         return {'dataset': dataset, 'version': row['version'] if row else 0,
-                'cards': json.loads(row['layout']) if row else DEFAULT}
+                'cards': cards}
 
     @api.put('/api/v1/dashboard/layout')
     def save_layout(body: Layout, user=Depends(member)):

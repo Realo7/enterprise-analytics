@@ -68,7 +68,7 @@ reviewButton.onclick = async () => {
             if (excludedRows.some(n => !Number.isInteger(n) || n < 1)) throw new Error('请输入有效原始行号');
             const keyText = prompt('业务键字段用逗号分隔，例如 订单编号。请使用能唯一标识业务的字段。留空按独立记录追加。', '');
             if (keyText === null) return;
-            const keyNames = {'订单编号':'business_id','订单/业务编号':'business_id','员工姓名':'employee_name','业务日期':'business_date','成交金额':'order_amount','实收金额':'received_amount'};
+            const keyNames = {...Object.fromEntries(Object.entries(fieldLabels).map(([key,label])=>[label,key])), '单据编号':'business_id', '订单编号':'business_id','订单/业务编号':'business_id','员工姓名':'employee_name','业务日期':'business_date','成交金额':'order_amount','实收金额':'received_amount'};
             const businessKeyFields = (keyText || '').split(/[,，]/).map(s => keyNames[s.trim()] || s.trim()).filter(Boolean);
             const body={proposal_id: item.id, content_hash: item.content_hash, excluded_rows: excludedRows, business_key_fields: businessKeyFields, dataset:dataset.value,mode:mode.value};
             const preview=await request(`/imports/${item.batch_id}/commit`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,dry_run:true})});

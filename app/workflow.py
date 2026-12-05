@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.database import connect
 from app.analytics import active_batches, business_date, initialize_analytics, summarize
+from app.fields import FieldName, QUANTITIES
 
 
 def canonical_values(values):
@@ -32,7 +33,7 @@ def canonical_values(values):
 class Mapping(BaseModel):
     model_config = ConfigDict(extra='forbid')
     column: int = Field(ge=1, le=100)
-    target: Literal['business_id', 'employee_name', 'business_date', 'order_amount', 'received_amount'] | None
+    target: FieldName | None
 
 
 class Proposal(BaseModel):
@@ -53,7 +54,7 @@ class Commit(BaseModel):
     proposal_id: str
     content_hash: str
     excluded_rows: list[int] = Field(default_factory=list, max_length=5000)
-    business_key_fields: list[Literal['business_id', 'employee_name', 'business_date', 'order_amount', 'received_amount']] = Field(default_factory=list, max_length=5)
+    business_key_fields: list[FieldName] = Field(default_factory=list, max_length=13)
     dataset: str = Field(default='default', pattern=r'^[\w\-]{1,60}$')
     mode: Literal['append', 'snapshot'] = 'append'
     dry_run: bool = False
@@ -223,6 +224,19 @@ def install_workflow(api, root, member):
                         except InvalidOperation:
                             errors.append({'row': row['source_row'], 'column': m['column'], 'reason': '金额必须为最多两位小数的有限数字'})
                     values[m['target']] = value
+                    if m['target'] in QUANTITIES or m['target'] == 'loss_rate':
+                        if value:
+                            try:
+                                number = Decimal(value.rstrip('%'))
+                                if value.endswith('%'):
+                                    number /= 100
+                                if not number.is_finite() or number < 0 or number.adjusted() > 14:
+                                    raise InvalidOperation
+                                if m['target'] == 'loss_rate' and number > 1:
+                                    raise InvalidOperation
+                                values[m['target']] = format(number, 'f')
+                            except InvalidOperation:
+                                errors.append({'row': row['source_row'], 'reason': '数量需为非负数，损耗率需为0至1小数或带%格式'})
                     if m['target'] == 'business_date' and value:
                         parsed = business_date(value)
                         if parsed is None:
@@ -267,8 +281,8 @@ def install_workflow(api, root, member):
                 'business_key_fields': body.business_key_fields}
 
     @api.get('/api/v1/dashboard/summary')
-    def dashboard_summary(user=Depends(member), start: str | None = None, end: str | None = None, dataset: str = 'default'):
+    def dashboard_summary(user=Depends(member), start: str | None = None, end: str | None = None, dataset: str = 'default', material: str | None = None):
         if user['role'] != 'owner':
             raise HTTPException(403, '仅老板可查看经营汇总')
         with connect(root) as db:
-            return summarize(active_batches(db, user['tenant_id'], dataset), start, end)
+            return summarize(active_batches(db, user['tenant_id'], dataset), start, end, material=material)

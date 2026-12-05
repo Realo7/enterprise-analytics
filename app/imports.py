@@ -11,6 +11,10 @@ MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 5000
 MAX_COLUMNS = 100
 ALIASES = {
+    '单据编号': 'business_id', '员工姓名': 'employee_name',
+    '生产厂家': 'manufacturer', '物料名称': 'material_name', '规格型号': 'specification',
+    '生产部门': 'department', '入库数量': 'inbound_quantity', '出库数量': 'outbound_quantity',
+    '损耗数量': 'loss_quantity', '损耗率': 'loss_rate',
     '订单号': 'business_id', '业务流水号': 'business_id', '订单编号': 'business_id',
     '员工': 'employee_name', '业务员': 'employee_name', '销售姓名': 'employee_name',
     '日期': 'business_date', '成交时间': 'business_date',
@@ -32,6 +36,7 @@ def preview_file(filename: str, data: bytes, sheet: str | None = None,
     sheets = []
     selected = 'CSV'
     format_warnings = []
+    excel_date_mode = 0
     if suffix == '.csv':
         text = None
         for encoding in ('utf-8-sig', 'gb18030'):
@@ -56,6 +61,7 @@ def preview_file(filename: str, data: bytes, sheet: str | None = None,
                 raise PreviewError('文件内容不是真正的.xls工作簿，请按实际格式另存后上传')
             book = xlrd.open_workbook(file_contents=data, on_demand=True, logfile=io.StringIO())
             try:
+                excel_date_mode = book.datemode
                 sheets = book.sheet_names()
                 if not sheets:
                     raise PreviewError('工作簿没有可读取的工作表')
@@ -99,6 +105,7 @@ def preview_file(filename: str, data: bytes, sheet: str | None = None,
                     raise PreviewError('请移除宏和外部链接后重新上传')
             book = load_workbook(io.BytesIO(data), read_only=True, data_only=False, keep_links=False)
             try:
+                excel_date_mode = int(book.epoch.year == 1904)
                 sheets = book.sheetnames
                 if sheet and sheet not in sheets:
                     raise PreviewError('工作表不存在')
@@ -136,6 +143,25 @@ def preview_file(filename: str, data: bytes, sheet: str | None = None,
                'needs_confirmation': True} for i, h in enumerate(headers)]
     records = [{'source_row': i + 1, 'values': r} for i, r in enumerate(rows)
                if i > index and any(str(v).strip() for v in r)]
+    converted_dates = 0
+    if suffix in ('.xls', '.xlsx'):
+        for field in fields:
+            if field['target'] != 'business_date':
+                continue
+            col = field['column'] - 1
+            for record in records:
+                if col >= len(record['values']):
+                    continue
+                raw = str(record['values'][col]).strip()
+                try:
+                    serial = float(raw)
+                    if 20000 <= serial <= 80000:
+                        record['values'][col] = xlrd.xldate_as_datetime(serial, excel_date_mode).date().isoformat()
+                        converted_dates += 1
+                except (ValueError, OverflowError):
+                    continue
+    if converted_dates:
+        format_warnings.append(f'已按日期列识别并转换{converted_dates}个Excel日期序列，使用工作簿日期系统。')
     return {'engine': 'rules', 'llm_connected': False, 'status': 'needs_confirmation',
             'sheet': selected, 'sheets': sheets, 'header_row': index + 1,
             'fields': fields, 'row_count': len(records), 'sample_rows': records[:20],

@@ -95,15 +95,29 @@ def create_app(data_root: Path | None = None):
                 if signature(config['source_fields']) == signature(result['fields']):
                     targets = {m['column']: m['target'] for m in config['mappings']}
                     for field in result['fields']:
-                        field['target'] = targets[field['column']]
+                        # New recognized fields remain visible when a legacy template ignored them.
+                        field['target'] = targets.get(field['column']) or field['target']
                     result['warnings'].append('已匹配企业确认的字段模板，请核对本次业务含义。')
                     break
             previous = db.execute('SELECT id FROM imports WHERE tenant_id=? AND uploader_id=? AND sha256=?',
                                   (user['tenant_id'], user['id'], digest)).fetchone()
             if previous:
-                db.execute('INSERT OR IGNORE INTO batch_payloads VALUES(?,?,?,?,?)',
-                           (previous['id'], user['tenant_id'], data, json.dumps(full_records, ensure_ascii=False), hashlib.sha256(data).hexdigest()))
-                return {'id': previous['id'], 'duplicate': True, 'preview': result}
+                stored = db.execute('SELECT preview FROM imports WHERE id=?', (previous['id'],)).fetchone()
+                committed = db.execute('SELECT 1 FROM committed_batches WHERE batch_id=?', (previous['id'],)).fetchone()
+                if not committed:
+                    db.execute('UPDATE imports SET preview=? WHERE id=?', (json.dumps(result,ensure_ascii=False),previous['id']))
+                    db.execute('INSERT INTO batch_payloads VALUES(?,?,?,?,?) ON CONFLICT(batch_id) DO UPDATE SET records=excluded.records',
+                               (previous['id'],user['tenant_id'],data,json.dumps(full_records,ensure_ascii=False),hashlib.sha256(data).hexdigest()))
+                    return {'id':previous['id'],'duplicate':True,'preview':result}
+                # A parser upgrade can create a new review version without changing committed history.
+                stored_targets = [f.get('target') for f in json.loads(stored['preview'])['fields']]
+                if stored_targets == [f['target'] for f in result['fields']]:
+                    return {'id':previous['id'],'duplicate':True,'preview':json.loads(stored['preview'])}
+                digest = hashlib.sha256((digest + 'production-parser-v1').encode()).hexdigest()
+                upgraded = db.execute('SELECT id FROM imports WHERE tenant_id=? AND uploader_id=? AND sha256=?',
+                                      (user['tenant_id'],user['id'],digest)).fetchone()
+                if upgraded:
+                    return {'id':upgraded['id'],'duplicate':True,'preview':result}
             id_ = secrets.token_hex(16)
             now = datetime.now(timezone.utc).isoformat()
             # Keep the bounded preview separate from the private full-file payload.

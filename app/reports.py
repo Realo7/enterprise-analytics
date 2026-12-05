@@ -18,6 +18,7 @@ from app.database import connect
 from app.deepseek import DeepSeekProvider, provider_http_client
 
 ACTIONS = {
+    'review_loss': '按物料与规格核对损耗率变化，结合生产部门和原始单据排查差异原因。',
     'review_collection': '核对本期回款进度，结合订单和到账明细逐项确认差异原因。',
     'review_volume': '复核业务量变化的来源，结合渠道与业务明细安排后续跟进。',
     'check_quality': '补齐业务日期和缺失字段，核对汇总范围后重新生成报告。',
@@ -46,6 +47,10 @@ def allowed_actions(snapshot):
     if snapshot['current']['quality']['undated_records'] or snapshot['current']['quality']['invalid_amounts']:
         result.append('check_quality')
     for fact in snapshot['facts']:
+        if fact['id'] == 'avg_loss_rate':
+            if fact['delta'] and float(fact['delta']) > 0:
+                result.append('review_loss')
+            continue
         if fact['delta'] and float(fact['delta']) < 0:
             result.append('review_volume' if fact['id'] == 'records' else 'review_collection')
     return list(dict.fromkeys(result))
@@ -75,21 +80,26 @@ def ai_actions(snapshot):
 def render_report(snapshot, actions, kind):
     overview, changes = [], []
     for fact in snapshot['facts']:
+        unit = '%' if fact['unit'] == '%' else ''
+        delta_unit = '个百分点' if unit else ''
         if fact['value'] is None:
             overview.append({'text': f"{fact['label']}缺少有效数据。", 'fact_ids': [fact['id']]})
         else:
-            overview.append({'text': f"本期{fact['label']}为{fact['value']}。", 'fact_ids': [fact['id']]})
+            overview.append({'text': f"本期{fact['label']}为{fact['value']}{unit}。", 'fact_ids': [fact['id']]})
         if fact['delta'] is not None:
-            change = f"{fact['label']}较前一等长周期变化{fact['delta']}"
+            change = f"{fact['label']}较前一等长周期变化{fact['delta']}{delta_unit}"
             if fact['change_pct'] is not None:
                 change += f"，变化幅度{fact['change_pct']}%"
             changes.append({'text': change + '。', 'fact_ids': [fact['id']]})
         if fact.get('year_delta') is not None:
-            text = f"{fact['label']}较去年同期变化{fact['year_delta']}"
+            text = f"{fact['label']}较去年同期变化{fact['year_delta']}{delta_unit}"
             if fact.get('year_change_pct') is not None:
                 text += f"，同比变化{fact['year_change_pct']}%"
             changes.append({'text': text+'。', 'fact_ids': [fact['id']]})
     blocks = [{'title': '概览', 'items': overview}]
+    if snapshot['current'].get('production', {}).get('available'):
+        blocks.append({'title': '统计口径', 'items': [{'text': snapshot['current']['production']['rate_definition'],
+                                                  'fact_ids': ['avg_loss_rate']}]})
     if kind != 'daily':
         highlights = [item for item in changes]
         if not highlights:

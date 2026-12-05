@@ -62,7 +62,7 @@ def active_batches(db, tenant_id, dataset='default'):
         ORDER BY c.created_at,c.batch_id''', (tenant_id, dataset)).fetchall()
 
 
-def summarize(rows, start=None, end=None):
+def summarize(rows, start=None, end=None, material=None):
     first, last = period(start, end)
     totals = {'records': 0, 'received_amount': Decimal(0), 'order_amount': Decimal(0)}
     counts = {'received_amount': 0, 'order_amount': 0}
@@ -75,6 +75,8 @@ def summarize(rows, start=None, end=None):
         batch_count = 0
         for record in json.loads(batch['records']):
             values = record['values']
+            if material and values.get('material_name') != material:
+                continue
             day = business_date(values.get('business_date'))
             if day is None:
                 excluded_dates += 1
@@ -110,7 +112,9 @@ def summarize(rows, start=None, end=None):
         metrics[key] = format(totals[key], '.2f') if counts[key] else None
     series = [{'date': day, 'records': item['records'], 'received_amount': format(item['received_amount'], '.2f'),
                'order_amount': format(item['order_amount'], '.2f')} for day, item in sorted(daily.items())]
-    return {'metrics': metrics, 'batches': batches, 'trend': series,
+    from app.production import production_summary
+    production = production_summary(rows, first, last, material)
+    return {'metrics': metrics, 'batches': batches, 'trend': series, 'production': production,
             'data_revision': revision.hexdigest()[:16], 'quality': {'undated_records': excluded_dates, 'invalid_amounts': invalid_values,
             'amount_observations': counts}, 'period': {'start': start, 'end': end}, 'status': 'ready'}
 
@@ -130,7 +134,12 @@ def fact_pack(rows, start, end, dataset):
         return day.replace(year=day.year-1, day=min(day.day, calendar.monthrange(day.year-1, day.month)[1]))
     year_previous = summarize(rows, prior_year(first).isoformat(), prior_year(last).isoformat())
     facts = []
-    for key, label in METRICS.items():
+    metrics_to_render = dict(METRICS)
+    if current['production']['available']:
+        metrics_to_render = {'records': '生产单据数', 'avg_loss_rate': '平均单据损耗率'}
+        for summary in (current, previous, year_previous):
+            summary['metrics']['avg_loss_rate'] = summary['production']['metrics']['avg_loss_rate']
+    for key, label in metrics_to_render.items():
         value, old = current['metrics'][key], previous['metrics'][key]
         if key == 'records':
             value, old = str(value), str(old) if previous['metrics']['records'] else None
@@ -143,6 +152,6 @@ def fact_pack(rows, start, end, dataset):
         year_change = format((Decimal(value)-Decimal(yearly))/abs(Decimal(yearly))*100, '.2f') if year_delta is not None and Decimal(yearly) else None
         facts.append({'id': key, 'label': label, 'value': value, 'previous': old, 'delta': delta,
                       'change_pct': change, 'year_previous': yearly, 'year_delta': year_delta, 'year_change_pct': year_change,
-                      'unit': '条' if key == 'records' else '客户确认金额单位'})
+                      'unit': '条' if key == 'records' else ('%' if key == 'avg_loss_rate' else '客户确认金额单位')})
     return {'dataset': dataset, 'current': current, 'previous_period': previous['period'], 'facts': facts,
             'year_previous_period': year_previous['period'], 'comparison': '前一等长周期及去年同期', 'metric_version': '1.1'}
