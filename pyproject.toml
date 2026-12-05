@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "enterprise-analytics"
-version = "0.6.0"
+version = "0.6.1"
 description = "Local-first development baseline for tenant-scoped spreadsheet analytics"
 requires-python = ">=3.13"
 dependencies = ["fastapi==0.165.0", "uvicorn==0.40.0", "openpyxl==3.1.5", "xlrd==2.0.2", "python-multipart==0.0.32", "httpx==0.28.1", "socksio==1.0.0"]
