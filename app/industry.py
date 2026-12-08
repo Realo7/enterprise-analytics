@@ -260,7 +260,9 @@ def install_industry(api,root,member):
         owner(user)
         with connect(root) as db: preview,rows,signature=source(db,id_,user)
         try:
-            plan=design_plan(structure(preview,rows),body.context)
+            from app.model_config import tenant_model_scope
+            with tenant_model_scope(root,user['tenant_id']):
+                plan=design_plan(structure(preview,rows),body.context)
             validate_source(plan,preview)
         except Exception:
             raise HTTPException(502,'DeepSeek未生成有效方案，请重试或补充业务说明；未保存为正式口径') from None

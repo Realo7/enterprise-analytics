@@ -121,7 +121,13 @@ def finish_report(root, id_, snapshot, body, charge=True):
     actions = allowed_actions(snapshot)
     if body.use_ai and body.kind != 'daily':
         try:
-            actions, model = ai_actions(snapshot)
+            from app.model_config import tenant_model_scope
+            with connect(root) as db:
+                report = db.execute('SELECT tenant_id FROM operating_reports WHERE id=?',(id_,)).fetchone()
+            if report is None:
+                raise ValueError('报告不存在')
+            with tenant_model_scope(root,report['tenant_id']):
+                actions, model = ai_actions(snapshot)
             engine = 'deepseek/' + model
         except Exception:
             engine = 'rules_fallback'

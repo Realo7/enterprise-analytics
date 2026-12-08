@@ -93,7 +93,9 @@ def install_workflow(api, root, member):
             row = batch(db, id_, user)
             fields = json.loads(row['preview'])['fields']
         try:
-            result = DeepSeekProvider.from_env().suggest({'fields': fields}, authorized=True)
+            from app.model_config import tenant_model_scope
+            with tenant_model_scope(root, user['tenant_id']):
+                result = DeepSeekProvider.from_env().suggest({'fields': fields}, authorized=True)
         except Exception:
             raise HTTPException(503, 'DeepSeek暂不可用，可继续手动映射；未自动提交数据') from None
         return result

@@ -69,6 +69,7 @@ $('loginForm').addEventListener('submit', async event => {
     $('navDashboard').hidden = me.role !== 'owner';
     if ($('navReports')) $('navReports').hidden = me.role !== 'owner';
     if ($('navIndustry')) $('navIndustry').hidden = me.role !== 'owner';
+    if ($('navModelSettings')) $('navModelSettings').hidden = me.role !== 'owner';
     if ($('industryFromUpload')) $('industryFromUpload').hidden = me.role !== 'owner';
     message('登录成功');
   } catch (e) { message(e.message); }
@@ -88,7 +89,7 @@ $('preview').onclick = async () => {
   catch (e) { $('resultPanel').hidden = true; message(e.message); }
   finally { $('preview').disabled = false; }
 };
-function view(name) { ['uploadPanel', 'historyPanel', 'dashboardPanel', 'reportPanel', 'industryPanel'].forEach(id => { if ($(id)) $(id).hidden = id !== name; }); $('resultPanel').hidden = true; }
+function view(name) { ['uploadPanel', 'historyPanel', 'dashboardPanel', 'reportPanel', 'industryPanel', 'modelSettingsPanel'].forEach(id => { if ($(id)) $(id).hidden = id !== name; }); $('resultPanel').hidden = true; }
 $('navUpload').onclick = () => view('uploadPanel');
 $('navHistory').onclick = async () => {
   view('historyPanel');

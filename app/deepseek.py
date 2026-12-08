@@ -36,6 +36,10 @@ class DeepSeekProvider:
 
     @classmethod
     def from_env(cls):
+        from app.model_config import scoped_credentials
+        configured = scoped_credentials()
+        if configured is not None:
+            return cls(**configured)
         from app.settings import load_local_model_settings
         load_local_model_settings()
         # Restrict initial adapter to official endpoint, avoiding accidentally sending secrets to an arbitrary URL.

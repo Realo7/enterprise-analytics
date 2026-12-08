@@ -43,3 +43,5 @@ body.screenMode #status:empty{display:none}
 @media(max-width:650px){.screenGrid{grid-template-columns:1fr}.screenMetrics{grid-template-columns:repeat(2,minmax(0,1fr))}body.screenMode main{padding:12px}.screenMetric b{font-size:25px}body.screenMode .periodFilter{justify-content:flex-start}}
 
 .industryMetricEditor{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.industryMetricEditor input,.industryMetricEditor select{width:100%}#industryPanel>button,#industryPanel article button{margin:10px 6px 10px 0}#industryPanel input[type=checkbox]{display:inline;margin:8px}#industryEditor .tableWrap input{min-width:110px;width:100%}#industryEditor .tableWrap{margin:16px 0}#industryPanel textarea{margin:12px 0}#industryPanel select{max-width:100%}
+
+#modelSettingsPanel{max-width:900px}#modelSettingsPanel input{width:100%;max-width:560px}#modelSettingsPanel button{margin:8px 10px 8px 0}#modelSettingsState{padding:12px;background:#eef5fa;border-radius:6px;color:#1b536b}

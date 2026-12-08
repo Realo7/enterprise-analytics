@@ -154,6 +154,8 @@ def create_app(data_root: Path | None = None):
         return {'status': 'not_configured', 'metrics': [], 'message': '需先确认指标口径，当前没有经营数据'}
 
     from app.workflow import install_workflow
+    from app.model_config import install_model_config
+    install_model_config(api, root, member)
     install_workflow(api, root, member)
     from app.reports import install_reports
     install_reports(api, root, member)
