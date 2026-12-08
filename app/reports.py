@@ -159,6 +159,7 @@ def run_schedules(root, now=None):
     with connect(root) as db:
         schedules = db.execute('SELECT * FROM report_schedules WHERE enabled=1').fetchall()
     for config in schedules:
+        if config['dataset'].startswith('ai-'):continue
         for kind, first, last in periods:
             request_id = str(uuid5(NAMESPACE_URL, f"{config['tenant_id']}/{config['dataset']}/{kind}/{first}/{last}"))
             with connect(root) as db:
@@ -218,6 +219,8 @@ def install_reports(api, root, member):
     @api.put('/api/v1/report-schedule')
     def set_schedule(body: ScheduleRequest, user=Depends(member)):
         require_owner(user)
+        if body.enabled and body.dataset.startswith('ai-'):
+            raise HTTPException(422,'自定义行业数据的自动报告将在下一阶段接入，当前请使用行业大屏查看')
         if body.enabled and body.use_ai and not body.consent_aggregates:
             raise HTTPException(422, '需确认自动报告可发送汇总事实至DeepSeek')
         with connect(root) as db:
@@ -228,6 +231,8 @@ def install_reports(api, root, member):
     @api.post('/api/v1/reports', status_code=202)
     def generate(body: ReportRequest, tasks: BackgroundTasks, user=Depends(member)):
         require_owner(user)
+        if body.dataset.startswith('ai-'):
+            raise HTTPException(422,'自定义行业数据的经营报告将在下一阶段接入，当前请使用行业大屏查看')
         first, last = period(body.start, body.end)
         if not first or not last:
             raise HTTPException(422, '报告需要日期范围')

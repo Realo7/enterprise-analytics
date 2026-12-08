@@ -10,7 +10,7 @@ $('resultPanel').append(workflowControls);
 proposeButton.onclick = async () => {
   try {
     const mappings = [...$('fields').querySelectorAll('select')].map(el => ({ column: Number(el.dataset.column), target: el.value || null }));
-    await request(`/imports/${currentImport}/mapping-proposals`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mappings, notes: notes.value, amount_unit: amountUnit.value }) });
+    await request(`/imports/${currentImport}/mapping-proposals`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mappings, notes: notes.value, amount_unit: amountUnit.value, preparation_id:currentPreparation }) });
     message('已提交，老板可在字段审批中确认。');
   } catch (e) { message(e.message); }
 };
@@ -18,7 +18,7 @@ aiButton.onclick = async () => {
   if (!confirm('将本表字段名称发送至DeepSeek，不发送数据行。是否继续？')) return;
   aiButton.disabled = true;
   try {
-    const result = await request(`/imports/${currentImport}/ai-mapping`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ send_field_names: true }) });
+    const result = await request(`/imports/${currentImport}/ai-mapping`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ send_field_names: true, preparation_id:currentPreparation }) });
     for (const mapping of result.mappings) {
       const el = $('fields').querySelector(`select[data-column="${mapping.column}"]`);
       if (el) el.value = mapping.target || '';

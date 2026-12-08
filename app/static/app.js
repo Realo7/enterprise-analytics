@@ -2,6 +2,7 @@ let token = null;
 const $ = id => document.getElementById(id);
 let selectedFile = null;
 let currentImport = null;
+let currentPreparation = null;
 let currentUser = null;
 const fieldLabels = { business_id: '订单/业务编号', employee_name: '员工姓名', business_date: '业务日期', order_amount: '成交金额', received_amount: '实收金额', manufacturer:'生产厂家', material_name:'物料名称', specification:'规格型号', department:'生产部门', inbound_quantity:'入库数量', outbound_quantity:'出库数量', loss_quantity:'损耗数量', loss_rate:'损耗率（小数或%）' };
 async function request(path, options = {}) {
@@ -18,7 +19,7 @@ async function request(path, options = {}) {
 function message(text) { $('status').textContent = text; }
 function reset() {
   view('uploadPanel');
-  token = null; currentUser = null; selectedFile = null; $('password').value = ''; $('file').value = '';
+  token = null; currentUser = null; currentPreparation=null; selectedFile = null; $('password').value = ''; $('file').value = '';
   if ($('navReports')) $('navReports').hidden = true;
   if ($('navIndustry')) $('navIndustry').hidden = true;
   document.body.classList.remove('screenMode');
@@ -40,11 +41,12 @@ function tableRow(values) {
   return tr;
 }
 function render(data) {
-  currentImport = data.id;
+  currentImport = data.id; currentPreparation=data.preparation_id || null;
   const p = data.preview;
   $('resultPanel').hidden = false;
   $('summary').textContent = `${p.sheet} · 表头第${p.header_row}行 · ${p.row_count}行数据${data.duplicate ? ' · 已存在相同预览记录' : ''}`;
-  $('warnings').textContent = p.warnings.join('\n');
+  $('warnings').textContent = p.warnings.join('\n')+(p.document_candidate && !currentPreparation?'\n该表包含单据结构，请点击「识别单据、核对范围与清洗」后继续。':'');
+  if(typeof proposeButton!=='undefined')proposeButton.disabled=!!p.document_candidate && !currentPreparation;
   $('fields').replaceChildren(...p.fields.map(f => {
     const tr = tableRow([f.column, f.source_name]);
     const td = document.createElement('td'); const select = document.createElement('select');
@@ -69,6 +71,8 @@ $('loginForm').addEventListener('submit', async event => {
     $('navDashboard').hidden = me.role !== 'owner';
     if ($('navReports')) $('navReports').hidden = me.role !== 'owner';
     if ($('navIndustry')) $('navIndustry').hidden = me.role !== 'owner';
+    if ($('navDocuments')) $('navDocuments').hidden = me.role !== 'owner';
+    if ($('documentFromUpload')) $('documentFromUpload').hidden = me.role !== 'owner';
     if ($('navModelSettings')) $('navModelSettings').hidden = me.role !== 'owner';
     if ($('industryFromUpload')) $('industryFromUpload').hidden = me.role !== 'owner';
     message('登录成功');
@@ -89,7 +93,7 @@ $('preview').onclick = async () => {
   catch (e) { $('resultPanel').hidden = true; message(e.message); }
   finally { $('preview').disabled = false; }
 };
-function view(name) { ['uploadPanel', 'historyPanel', 'dashboardPanel', 'reportPanel', 'industryPanel', 'modelSettingsPanel'].forEach(id => { if ($(id)) $(id).hidden = id !== name; }); $('resultPanel').hidden = true; }
+function view(name) { ['uploadPanel', 'historyPanel', 'dashboardPanel', 'reportPanel', 'industryPanel', 'modelSettingsPanel', 'documentPanel'].forEach(id => { if ($(id)) $(id).hidden = id !== name; }); $('resultPanel').hidden = true; }
 $('navUpload').onclick = () => view('uploadPanel');
 $('navHistory').onclick = async () => {
   view('historyPanel');

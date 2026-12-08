@@ -157,12 +157,16 @@ def create_app(data_root: Path | None = None):
     from app.model_config import install_model_config
     install_model_config(api, root, member)
     install_workflow(api, root, member)
+    from app.documents import install_documents
+    install_documents(api, root, member)
     from app.reports import install_reports
     install_reports(api, root, member)
     from app.dashboard import install_dashboard
     install_dashboard(api, root, member)
     from app.industry import install_industry
     install_industry(api, root, member)
+    from app.industry_store import install_industry_store
+    install_industry_store(api, root, member)
     static = Path(__file__).parent / 'static'
     api.mount('/static', StaticFiles(directory=static), name='static')
 

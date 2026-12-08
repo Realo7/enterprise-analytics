@@ -168,18 +168,18 @@ function renderIndustryDashboard(data){
   layoutButton.hidden=true;materialLabel.hidden=true;
   $('dashboardPanel').querySelector('h2').textContent=data.industry+' · 分析中心';
   const content=$('dashboardPanel').querySelector('.empty');content.className='empty screenContent';chartObserver.disconnect();content.replaceChildren();
-  content.append(element('p',`${data.row_count}条记录 · 口径 ${data.plan_hash.slice(0,12)} · 本次源批次 ${data.source_batch.slice(0,8)}`,'screenTimestamp'));
-  const cards=element('div',undefined,'screenMetrics');
+  content.append(element('p',`${data.formal?'正式数据 · ':''}${data.row_count}条记录 · ${data.source_batches?.length || 1}个有效批次 · 口径 ${data.plan_hash.slice(0,12)}${data.data_revision?' · 数据版本 '+data.data_revision:''}`,'screenTimestamp'));
+  const cards=element('div',undefined,'screenMetrics genericMetrics');
   for(const m of data.metrics){const card=element('div',undefined,'screenMetric');card.append(element('small',m.label),element('b',m.grouped?'按组分析':m.value===null?'—':m.value+m.unit));cards.append(card);}content.append(cards);
-  content.append(element('p','指标按已确认口径由程序计算。缺失和非数字不补零，分母合计为零时无结果；分组指标不自动跨组汇总。'+(data.excluded_dates?` ${data.excluded_dates}条日期无效记录未纳入。`:''),'screenExplanation'));
-  const grid=element('div',undefined,'screenGrid');grid.classList.toggle('productionGrid',data.metrics.length>3);content.append(grid);
+  content.append(element('p','指标按已确认口径由程序计算。分母合计为零时无结果；分组指标不自动跨组汇总。'+(data.formal?` 当前有效批次入库时跳过异常${data.source_batches.reduce((sum,item)=>sum+item.quality.skipped_invalid_rows,0)}行、重复${data.source_batches.reduce((sum,item)=>sum+item.quality.skipped_duplicates,0)}行。`:'缺失和非数字不补零。')+(data.excluded_dates?` ${data.excluded_dates}条日期无效记录未纳入。`:''),'screenExplanation'));
+  const grid=element('div',undefined,'screenGrid');grid.dataset.charts=data.metrics.length;grid.classList.toggle('productionGrid',data.metrics.length>3);content.append(grid);
   const details=document.createElement('details');details.append(element('summary','查看指标口径与结果明细'));
   for(const m of data.metrics){
     const ctx=chartCanvas(grid,m.label+(m.unit?' · '+m.unit:''));
     const points=m.grouped?m.groups:m.value===null?[]:[{name:'本批次',value:m.value}];
-    if(!m.grouped && m.daily_points?.length)lineChart(ctx,m.daily_points,'value','#37d8ef');
+    if(!m.grouped && m.daily_points?.length>1)lineChart(ctx,m.daily_points,'value','#37d8ef');
     else if(!m.grouped)industryStatistic(ctx,m);
-    else if(m.date_group)lineChart(ctx,points,'value','#37d8ef');else barChart(ctx,points,'value','#4c9cff');
+    else if(m.date_group && points.length>1)lineChart(ctx,points,'value','#37d8ef');else barChart(ctx,points,'value','#4c9cff');
     details.append(element('h3',m.label),element('p','实际计算：'+m.formula),element('p',m.description),element('p',`有效${m.valid_rows}行，缺失或无效${m.invalid_rows}行。${m.grouped?'图表展示前7组，日期图展示有效日期点；下表最多500组。':''}${m.truncated_groups?'已截断'+m.truncated_groups+'组。':''}`));
     const table=document.createElement('table');table.append(tableRow(['范围','结果','单位','有效行数','无效行数']));
     for(const point of m.grouped?m.groups:[{name:'本批次',value:m.value,valid_rows:m.valid_rows,invalid_rows:m.invalid_rows}])table.append(tableRow([point.name,point.value??'无结果',m.unit,point.valid_rows,point.invalid_rows]));details.append(table);

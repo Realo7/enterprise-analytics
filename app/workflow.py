@@ -40,6 +40,7 @@ class Proposal(BaseModel):
     mappings: list[Mapping] = Field(min_length=1, max_length=100)
     notes: str = Field(min_length=1, max_length=2000)
     amount_unit: Literal['元', '万元'] = '元'
+    preparation_id: str | None = None
 
 
 class Approval(BaseModel):
@@ -48,6 +49,7 @@ class Approval(BaseModel):
 
 class AIConsent(BaseModel):
     send_field_names: Literal[True]
+    preparation_id: str | None = None
 
 
 class Commit(BaseModel):
@@ -92,6 +94,10 @@ def install_workflow(api, root, member):
         with connect(root) as db:
             row = batch(db, id_, user)
             fields = json.loads(row['preview'])['fields']
+            if body.preparation_id:
+                prepared=db.execute("SELECT body FROM document_reviews WHERE id=? AND batch_id=? AND tenant_id=? AND status='approved'",(body.preparation_id,id_,user['tenant_id'])).fetchone()
+                if not prepared:raise HTTPException(409,'解析版本未确认或不属于本文件')
+                fields=json.loads(prepared['body'])['fields']
         try:
             from app.model_config import tenant_model_scope
             with tenant_model_scope(root, user['tenant_id']):
@@ -105,6 +111,13 @@ def install_workflow(api, root, member):
         with connect(root) as db:
             row = batch(db, id_, user)
             fields = json.loads(row['preview'])['fields']
+            preparation=None
+            if json.loads(row['preview']).get('document_candidate') and not body.preparation_id:
+                raise HTTPException(409,'该表含单据标题或结算区，请先确认单据解析，再使用标准明细映射')
+            if body.preparation_id:
+                preparation=db.execute("SELECT body,content_hash FROM document_reviews WHERE id=? AND batch_id=? AND tenant_id=? AND status='approved'",(body.preparation_id,id_,user['tenant_id'])).fetchone()
+                if not preparation:raise HTTPException(409,'解析版本未确认或不属于本文件')
+                fields=json.loads(preparation['body'])['fields']
             columns = [m.column for m in body.mappings]
             targets = [m.target for m in body.mappings if m.target]
             if set(columns) != {f['column'] for f in fields} or len(columns) != len(set(columns)) or len(targets) != len(set(targets)):
@@ -113,6 +126,7 @@ def install_workflow(api, root, member):
                 raise HTTPException(422, '至少映射一个字段')
             payload = body.model_dump()
             payload['source_fields'] = fields
+            if preparation:payload['preparation_hash']=preparation['content_hash']
             encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True)
             digest = hashlib.sha256(encoded.encode()).hexdigest()
             id_new = secrets.token_hex(16)
@@ -174,6 +188,11 @@ def install_workflow(api, root, member):
             if not payload:
                 raise HTTPException(422, '旧预览没有全量数据，请重新上传原文件')
             records = json.loads(payload['records'])
+            proposal_config=json.loads(proposal['body'])
+            if proposal_config.get('preparation_id'):
+                prepared=db.execute("SELECT body,content_hash FROM document_reviews WHERE id=? AND batch_id=? AND tenant_id=? AND status='approved'",(proposal_config['preparation_id'],id_,user['tenant_id'])).fetchone()
+                if not prepared or prepared['content_hash']!=proposal_config['preparation_hash']:raise HTTPException(409,'绑定的解析版本不匹配')
+                records=json.loads(prepared['body'])['records']
             if body.mode == 'snapshot' and user['role'] != 'owner':
                 raise HTTPException(403, '整表替换由老板确认提交')
             if len(set(body.business_key_fields)) != len(body.business_key_fields):

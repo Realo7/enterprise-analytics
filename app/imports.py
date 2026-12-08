@@ -28,7 +28,7 @@ class PreviewError(ValueError):
 
 
 def preview_file(filename: str, data: bytes, sheet: str | None = None,
-                 header_row: int | None = None, *, capture_rows=False) -> dict:
+                 header_row: int | None = None, *, capture_rows=False, capture_grid=False) -> dict:
     if not data or len(data) > MAX_BYTES:
         raise PreviewError('文件为空或超过本地预览上限5MB')
     suffix = Path(filename).suffix.lower()
@@ -37,6 +37,7 @@ def preview_file(filename: str, data: bytes, sheet: str | None = None,
     selected = 'CSV'
     format_warnings = []
     excel_date_mode = 0
+    merges = []
     if suffix == '.csv':
         text = None
         for encoding in ('utf-8-sig', 'gb18030'):
@@ -59,7 +60,7 @@ def preview_file(filename: str, data: bytes, sheet: str | None = None,
         try:
             if xlrd.inspect_format(content=data) != 'xls':
                 raise PreviewError('文件内容不是真正的.xls工作簿，请按实际格式另存后上传')
-            book = xlrd.open_workbook(file_contents=data, on_demand=True, logfile=io.StringIO())
+            book = xlrd.open_workbook(file_contents=data, on_demand=True, formatting_info=capture_grid, logfile=io.StringIO())
             try:
                 excel_date_mode = book.datemode
                 sheets = book.sheet_names()
@@ -69,6 +70,8 @@ def preview_file(filename: str, data: bytes, sheet: str | None = None,
                     raise PreviewError('工作表不存在')
                 selected = sheet or sheets[0]
                 ws = book.sheet_by_name(selected)
+                if capture_grid:
+                    merges = [[r1+1,r2,c1+1,c2] for r1,r2,c1,c2 in ws.merged_cells]
                 if ws.nrows > MAX_ROWS or ws.ncols > MAX_COLUMNS:
                     raise PreviewError('超过本地预览上限5000行或100列')
                 for r in range(ws.nrows):
@@ -103,7 +106,7 @@ def preview_file(filename: str, data: bytes, sheet: str | None = None,
                     raise PreviewError('工作簿解压体积过大')
                 if any('vbaProject' in i.filename or 'externalLinks/' in i.filename for i in entries):
                     raise PreviewError('请移除宏和外部链接后重新上传')
-            book = load_workbook(io.BytesIO(data), read_only=True, data_only=False, keep_links=False)
+            book = load_workbook(io.BytesIO(data), read_only=not capture_grid, data_only=False, keep_links=False)
             try:
                 excel_date_mode = int(book.epoch.year == 1904)
                 sheets = book.sheetnames
@@ -111,6 +114,8 @@ def preview_file(filename: str, data: bytes, sheet: str | None = None,
                     raise PreviewError('工作表不存在')
                 selected = sheet or sheets[0]
                 ws = book[selected]
+                if capture_grid:
+                    merges = [[m.min_row,m.max_row,m.min_col,m.max_col] for m in ws.merged_cells.ranges]
                 if (ws.max_column or 0) > MAX_COLUMNS or (ws.max_row or 0) > MAX_ROWS:
                     raise PreviewError('超过本地预览上限5000行或100列')
                 for row in ws.iter_rows():
@@ -162,9 +167,12 @@ def preview_file(filename: str, data: bytes, sheet: str | None = None,
                     continue
     if converted_dates:
         format_warnings.append(f'已按日期列识别并转换{converted_dates}个Excel日期序列，使用工作簿日期系统。')
+    document_candidate=any('数量' in str(h) for h in headers) and any('金额' in str(h) or '单价' in str(h) for h in headers) and (index>0 or any(r['values'] and ''.join(str(r['values'][0]).split()).startswith(('合计','总计','应付','运费')) for r in records))
     return {'engine': 'rules', 'llm_connected': False, 'status': 'needs_confirmation',
+            'document_candidate':document_candidate,
             'sheet': selected, 'sheets': sheets, 'header_row': index + 1,
             'fields': fields, 'row_count': len(records), 'sample_rows': records[:20],
             **({'_records': records} if capture_rows else {}),
+            **({'_grid': rows, '_merges': merges, '_date_mode': excel_date_mode} if capture_grid else {}),
             'warnings': ['仅为结构预览，未清洗、未计算经营指标、未正式入库。',
                          '合计行、公式、单位和业务含义必须核对；当前没有调用AI。'] + format_warnings}

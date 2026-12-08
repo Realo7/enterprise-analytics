@@ -24,6 +24,8 @@ class AnalysisField(Strict):
     label: str = Field(min_length=1, max_length=60)
     kind: Literal['number', 'date', 'category', 'text']
     unit: str = Field(max_length=30)
+    source_unit: str = Field(default='',max_length=30)
+    scale: Literal['1','0.01','100','1000','10000'] = '1'
 
 
 class Metric(Strict):
@@ -43,6 +45,8 @@ class IndustryPlan(Strict):
     metrics: list[Metric] = Field(min_length=1, max_length=6)
     date_field: str | None
     questions: list[str] = Field(max_length=20)
+    missing_policy: Literal['reject','skip_row'] = 'reject'
+    business_key_fields: list[str] = Field(default_factory=list,max_length=10)
 
     @model_validator(mode='after')
     def references(self):
@@ -51,6 +55,10 @@ class IndustryPlan(Strict):
             raise ValueError('字段及来源列不能重复')
         if any(f.id != f'f{f.column}' for f in self.fields):
             raise ValueError('字段必须绑定真实来源列')
+        if any(f.scale!='1' and (not f.source_unit or not f.unit or f.source_unit==f.unit) for f in self.fields):
+            raise ValueError('单位换算需填写原单位、目标单位并明确换算倍数')
+        if any(key not in fields for key in self.business_key_fields) or len(set(self.business_key_fields))!=len(self.business_key_fields):
+            raise ValueError('业务键必须引用不重复的真实字段')
         if len({m.id for m in self.metrics}) != len(self.metrics):
             raise ValueError('指标编号不能重复')
         if self.date_field and (self.date_field not in fields or fields[self.date_field].kind != 'date'):
@@ -128,7 +136,7 @@ def design_plan(metadata, context):
             '二元0/1标记可用avg且unit=%，表示标记占比，程序会乘100。'
             'group_by可为一个分类或日期字段，无合适维度则null。date_field为日期字段或null。'
             '未知单位留空并在questions要求确认；不同物料数量汇总应建议按物料分组并提示单位可比性。'
-            '单列合计/均值/极值结果单位保持原列单位；不做元与万元等换算，均值比例转%除外。不同单位不能直接相减或算百分比。'
+            '单列合计/均值/极值结果单位保持原列单位；默认scale为字符串1；仅在业务说明明确要求时填原单位source_unit、目标单位unit及换算倍数scale；不能自行猜换算。均值比例转%除外。不同单位不能直接相减或算百分比。'
             'description写清公式、用途、限制；不支持自定义代码、SQL、任意表达式。')
     with provider_http_client(timeout=90) as client:
         response=client.post('https://api.deepseek.com/chat/completions',headers={'Authorization':f'Bearer {provider.api_key}'},json={
@@ -141,7 +149,7 @@ def design_plan(metadata, context):
         return IndustryPlan.model_validate_json(content)
 
 
-def calculate(plan, rows, start=None, end=None):
+def calculate(plan, rows, start=None, end=None, *, prepared=False):
     first,last=period(start,end)
     if (first or last) and not plan.date_field: raise ValueError('方案未确认日期字段，无法按日期筛选')
     fields={f.id:f for f in plan.fields}
@@ -162,6 +170,9 @@ def calculate(plan, rows, start=None, end=None):
         numbers=[]; pairs=[]
         for r in subset:
             a=decimal(r[metric.numerator]);b=decimal(r[metric.denominator]) if metric.denominator else None
+            if not prepared:
+                if a is not None:a*=Decimal(fields[metric.numerator].scale)
+                if b is not None:b*=Decimal(fields[metric.denominator].scale)
             if a is not None and (not metric.denominator or b is not None):
                 numbers.append(a)
                 if metric.denominator: pairs.append(b)
@@ -234,13 +245,23 @@ def install_industry(api,root,member):
             status TEXT NOT NULL,body TEXT NOT NULL,content_hash TEXT NOT NULL,approval TEXT,created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS industry_runs(
             id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,plan_id TEXT NOT NULL,batch_id TEXT NOT NULL,
-            dataset TEXT NOT NULL,result TEXT NOT NULL,created_at TEXT NOT NULL);''')
+            dataset TEXT NOT NULL,result TEXT NOT NULL,created_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS industry_plan_preparations(plan_id TEXT PRIMARY KEY,review_id TEXT NOT NULL,review_hash TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS industry_plan_versions(plan_id TEXT PRIMARY KEY,family_id TEXT NOT NULL,parent_id TEXT,version INTEGER NOT NULL);''')
     def owner(user):
         if user['role']!='owner': raise HTTPException(403,'仅老板可设计、确认和查看行业分析方案')
-    def source(db,id_,user):
+    def source(db,id_,user,review_id=None,force_raw=False):
         row=db.execute('SELECT i.*,p.records FROM imports i JOIN batch_payloads p ON p.batch_id=i.id AND p.tenant_id=i.tenant_id WHERE i.id=? AND i.tenant_id=?',(id_,user['tenant_id'])).fetchone()
         if not row: raise HTTPException(404,'源文件不存在')
         preview=json.loads(row['preview']); rows=json.loads(row['records'])
+        if not force_raw:
+            from app.documents import approved_source
+            prepared=approved_source(db,id_,user['tenant_id'])
+            if review_id:
+                saved=db.execute("SELECT body,content_hash FROM document_reviews WHERE id=? AND batch_id=? AND tenant_id=? AND status='approved'",(review_id,id_,user['tenant_id'])).fetchone()
+                if not saved:raise HTTPException(409,'绑定的解析版本不可用')
+                value=json.loads(saved['body']);prepared={'review_id':review_id,'review_hash':saved['content_hash'],'fields':value['fields'],'records':value['records']}
+            if prepared:preview={**preview,'fields':prepared['fields'],'preparation':{'review_id':prepared['review_id'],'review_hash':prepared['review_hash']}};rows=prepared['records']
         signature=digest([(f['column'],f['source_name']) for f in preview['fields']])
         return preview,rows,signature
     def get(db,id_,user):
@@ -250,15 +271,21 @@ def install_industry(api,root,member):
     def public(row):
         with connect(root) as db:
             source_row=db.execute('SELECT preview FROM imports WHERE id=? AND tenant_id=?',(row['batch_id'],row['tenant_id'])).fetchone()
+            preparation=db.execute('SELECT * FROM industry_plan_preparations WHERE plan_id=?',(row['id'],)).fetchone()
+            version=db.execute('SELECT * FROM industry_plan_versions WHERE plan_id=?',(row['id'],)).fetchone()
+            if preparation:source_row=db.execute('SELECT body AS preview FROM document_reviews WHERE id=? AND tenant_id=?',(preparation['review_id'],row['tenant_id'])).fetchone()
         source_fields=json.loads(source_row['preview'])['fields'] if source_row else []
         return {'id':row['id'],'batch_id':row['batch_id'],'status':row['status'],'plan':json.loads(row['body']),
                 'source_fields':[{'column':f['column'],'source_name':f['source_name']} for f in source_fields],
-                'content_hash':row['content_hash'],'dataset':'ai-'+row['id'][:12],'created_at':row['created_at'],
+                'content_hash':row['content_hash'],'dataset':'ai-'+(version['family_id'] if version else row['id'])[:12],'version':version['version'] if version else 1,'parent_id':version['parent_id'] if version else None,
+                'preparation':dict(preparation) if preparation else None,'created_at':row['created_at'],
                 'approval':json.loads(row['approval']) if row['approval'] else None}
     @api.post('/api/v1/imports/{id_}/industry-plans')
     def design(id_:str,body:Design,user=Depends(member)):
         owner(user)
         with connect(root) as db: preview,rows,signature=source(db,id_,user)
+        if preview.get('header_row',1)>1 and not preview.get('preparation'):
+            raise HTTPException(409,'请先在单据与清洗中核对并确认解析范围，再设计行业方案')
         try:
             from app.model_config import tenant_model_scope
             with tenant_model_scope(root,user['tenant_id']):
@@ -269,6 +296,9 @@ def install_industry(api,root,member):
         value=plan.model_dump();id_plan=secrets.token_hex(16);now=datetime.now(timezone.utc).isoformat()
         with connect(root) as db:
             db.execute('INSERT INTO industry_plans VALUES(?,?,?,?,?,?,?,?,?)',(id_plan,user['tenant_id'],id_,signature,'draft',json.dumps(value,ensure_ascii=False),digest(value),None,now))
+            db.execute('INSERT INTO industry_plan_versions VALUES(?,?,NULL,1)',(id_plan,id_plan))
+            if preview.get('preparation'):
+                p=preview['preparation'];db.execute('INSERT INTO industry_plan_preparations VALUES(?,?,?)',(id_plan,p['review_id'],p['review_hash']))
             return public(get(db,id_plan,user))
     @api.get('/api/v1/industry-plans')
     def list_plans(user=Depends(member)):
@@ -280,7 +310,8 @@ def install_industry(api,root,member):
         with connect(root) as db:
             db.execute('BEGIN IMMEDIATE');row=get(db,id_,user)
             if row['status']!='draft' or row['content_hash']!=body.expected_hash: raise HTTPException(409,'方案已确认或版本已变化，请重新打开')
-            preview,_,_=source(db,row['batch_id'],user)
+            binding=db.execute('SELECT * FROM industry_plan_preparations WHERE plan_id=?',(id_,)).fetchone()
+            preview,_,_=source(db,row['batch_id'],user,binding['review_id'] if binding else None,force_raw=not bool(binding))
             try: validate_source(body.plan,preview)
             except ValueError as exc: raise HTTPException(422,str(exc)) from None
             value=body.plan.model_dump();approval={'approved_by':user['id'],'confirmed_at':datetime.now(timezone.utc).isoformat(),'notes':body.confirmation_notes,'draft_hash':row['content_hash']}
@@ -292,7 +323,9 @@ def install_industry(api,root,member):
         with connect(root) as db:
             row=get(db,id_,user)
             if row['status']!='approved': raise HTTPException(409,'请先确认方案口径')
-            preview,rows,signature=source(db,body.batch_id,user)
+            binding=db.execute('SELECT * FROM industry_plan_preparations WHERE plan_id=?',(id_,)).fetchone()
+            original=body.batch_id==row['batch_id']
+            preview,rows,signature=source(db,body.batch_id,user,binding['review_id'] if binding and original else None,force_raw=original and not bool(binding))
             if signature!=row['source_signature']: raise HTTPException(422,'表结构不同，需重新设计和确认方案')
             plan=IndustryPlan.model_validate_json(row['body']);result=calculate(plan,rows)
             result.update({'industry':plan.industry,'plan_id':id_,'plan_hash':row['content_hash'],'source_batch':body.batch_id,'dataset':'ai-'+id_[:12]})
@@ -303,11 +336,17 @@ def install_industry(api,root,member):
     def latest(dataset:str,start:str|None=None,end:str|None=None,user=Depends(member)):
         owner(user)
         with connect(root) as db:
+            from app.industry_store import dataset_result
+            committed=dataset_result(db,user['tenant_id'],dataset,start,end)
+            if committed is not None:return {'available':True,**committed}
             row=db.execute('SELECT * FROM industry_runs WHERE tenant_id=? AND dataset=? ORDER BY created_at DESC,id DESC LIMIT 1',(user['tenant_id'],dataset)).fetchone()
             if not row: return {'available':False}
             result=json.loads(row['result'])
             if start or end:
-                saved=get(db,row['plan_id'],user);_,rows,_=source(db,row['batch_id'],user)
+                saved=get(db,row['plan_id'],user)
+                binding=db.execute('SELECT * FROM industry_plan_preparations WHERE plan_id=?',(saved['id'],)).fetchone()
+                original=row['batch_id']==saved['batch_id']
+                _,rows,_=source(db,row['batch_id'],user,binding['review_id'] if binding and original else None,force_raw=original and not bool(binding))
                 try: result.update(calculate(IndustryPlan.model_validate_json(saved['body']),rows,start,end))
                 except ValueError as exc: raise HTTPException(422,str(exc)) from None
             return {'available':True,**result}
