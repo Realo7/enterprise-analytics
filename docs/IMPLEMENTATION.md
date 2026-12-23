@@ -106,3 +106,20 @@ ContextVar限定单次模型调用的企业上下文，覆盖字段映射、行�
 新增解析/清洗页面、正式行业入库界面、标准CSV导出和HTML口径确认单。所有访问按租户/角色及文件归属校验，确认和正式行业入库仅老板可做。导出内容转义、防CSV公式注入；页面异步结果检查登录身份。原有临时分析兼容保留，阶段3行业报告入口明确未接入，避免空报告。
 
 私有验收用两份单据完整验证12行明细、金额与运费/应付对账、浏览器确认、DS方案、正式入库、大屏、标准明细/确认单下载、版本复制、快照及历史。用户源文件、其数据和截图均不进Git。使用虚构仓库样表的字段及类型计数完成真实DeepSeek新Schema调用，17字段、6指标校验通过；不发送明细值。
+
+
+## 2026-12-11 Field mapping diagnostics
+
+Field mapping now disables thinking mode explicitly, includes a JSON example and allows 8192 output tokens. It detects blank content and truncated responses before schema validation. The endpoint distinguishes timeouts, network failures, upstream HTTP errors and invalid model output without exposing keys, source values or raw provider errors. Existing tenant isolation and manual approval remain enforced. Mock regression tests cover output failures, safe error messages and absence of automatic proposals. Live provider validation is pending because the execution environment cannot resolve the API host.
+
+
+## 2026-12-11 Dashboard business views
+
+The dashboard supports automatic, sales and production views. Automatic view follows the latest active import with recognized business fields; sales totals exclude production-only records. Existing summary callers retain their all-record behavior unless they request a profile. The page explains missing business dates and whether date filters exclude those records. Dataset and date filters reset on logout. Mixed-business and undated-record regression tests pass; the socket-restricted suite reports 58 passed and 32 skipped. JavaScript syntax and whitespace checks pass. Live service restart and browser validation remain pending because local socket access is blocked.
+
+
+## 2026-12-11 本地热更新
+
+启动器默认添加 uvicorn --reload，限定监听 app/scripts 的 Python 文件，并通过 ANALYTICS_DEV_RELOAD=1 启用开发模式。前端每两秒检查源码指纹，等待后端加载新版本后刷新；编辑中的表单和已选文件会先询问，避免自动丢失。开发模式会话以 SHA-256 令牌哈希持久化，继续执行到期、退出撤销及用户启用状态校验；浏览器仅在 sessionStorage 中保存当前标签页令牌，不保存密码。大屏自动刷新恢复数据集、业务视图及日期。普通启动保留内存会话行为且无开发状态接口。关闭启动器时同步停止重载进程组。
+
+验证：Python 回归（受限网络环境跳过 HTTP 测试），前端 Node 回归覆盖等待后端、静态刷新、未保存编辑取消和登录恢复/退出。实际浏览器与服务进程重载验收受当前环境套接字权限限制，需用户首次重启后启用。

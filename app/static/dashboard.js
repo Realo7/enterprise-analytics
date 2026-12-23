@@ -5,10 +5,14 @@ function element(tag, text, className) {
   return el;
 }
 const datasetInput = document.createElement('input'); datasetInput.value='default'; datasetInput.maxLength=60;
+const profileSelect=document.createElement('select');
+for(const [value,label] of [['auto','自动（按最近入库业务）'],['sales','销售经营'],['production','生产经营']])profileSelect.append(new Option(label,value));
+const profileLabel=element('label','业务视图');profileLabel.append(profileSelect);
 const datasetLabel=element('label','数据集'); datasetLabel.append(datasetInput);
 const materialSelect=document.createElement('select'); materialSelect.append(new Option('全部物料',''));
 const materialLabel=element('label','物料范围'); materialLabel.append(materialSelect);
 const toolbar=document.querySelector('#dashboardPanel .periodFilter'); toolbar.prepend(datasetLabel,materialLabel);
+toolbar.prepend(profileLabel);
 const fullButton=element('button','全屏展示'); const backButton=element('button','返回工作台');
 const layoutButton=element('button','设置指标顺序与名称');
 toolbar.append(layoutButton,fullButton,backButton);
@@ -91,7 +95,7 @@ function donut(ctx,items) {
 async function refreshDashboard() {
   const ownerId=currentUser?.id;
   try {
-    const query=new URLSearchParams({dataset:datasetInput.value || 'default'});
+    const query=new URLSearchParams({dataset:datasetInput.value || 'default',profile:profileSelect.value});
     if($('dashboardStart').value)query.set('start',$('dashboardStart').value);
     if($('dashboardEnd').value)query.set('end',$('dashboardEnd').value);
     if(materialSelect.value)query.set('material',materialSelect.value);
@@ -108,13 +112,18 @@ async function refreshDashboard() {
     for(const name of data.production.material_options)materialSelect.append(new Option(name,name));materialSelect.value=selected;
     document.body.classList.add('screenMode');view('dashboardPanel');
     const content=$('dashboardPanel').querySelector('.empty');content.className='empty screenContent';chartObserver.disconnect();content.replaceChildren();
-    const prod=data.production; const isProduction=prod.available;
+    const prod=data.production; const isProduction=data.profile==='production';
+    materialLabel.hidden=!isProduction;
     const layout=await request(`/dashboard/layout?${new URLSearchParams({dataset:datasetInput.value || 'default',profile:isProduction?'production':'sales'})}`);
     if(!token || ownerId!==currentUser?.id)return;
     layoutButton.dataset.profile=isProduction?'production':'sales';
     $('dashboardPanel').querySelector('h2').textContent=isProduction?'生产运营数据中心':'经营运营数据中心';
     content.append(element('p',`${data.period.start || '全部日期'} 至 ${data.period.end || '全部日期'} · 数据版本 ${data.data_revision}`,'screenTimestamp'));
     const metrics=isProduction?prod.metrics:data.metrics;
+    if(data.quality.undated_records){
+      const filtered=Boolean($('dashboardStart').value || $('dashboardEnd').value);
+      content.append(element('p',`有 ${data.quality.undated_records} 条记录缺少业务日期，${filtered?'已被日期筛选排除；清空起止日期可查看总量':'已计入总量，无法展示日期趋势'}。`,'screenExplanation'));
+    }
     const definitions=layout.cards.map(card=>[card.metric,card.title,card.metric==='avg_loss_rate'?'%':card.metric==='records'?'条':'']);
     const cards=element('div',undefined,'screenMetrics');
     for(const [key,label,unit] of definitions){const card=element('div',undefined,'screenMetric');card.append(element('small',label),element('b',metrics[key]===null?'—':String(metrics[key]??'—')+unit));cards.append(card);}content.append(cards);
@@ -139,6 +148,9 @@ async function refreshDashboard() {
   }catch(e){message(e.message);}
 }
 $('navDashboard').onclick=refreshDashboard;$('refreshDashboard').onclick=refreshDashboard;materialSelect.onchange=refreshDashboard;
+profileSelect.onchange=()=>{materialSelect.value='';refreshDashboard();};
+datasetInput.onchange=()=>{materialSelect.value='';refreshDashboard();};
+document.addEventListener('sessionReset',()=>{profileSelect.value='auto';datasetInput.value='default';materialSelect.value='';$('dashboardStart').value='';$('dashboardEnd').value='';});
 $('logout').addEventListener('click',()=>document.body.classList.remove('screenMode'));
 layoutButton.onclick=async()=>{
   try{

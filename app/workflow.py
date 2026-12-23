@@ -90,7 +90,8 @@ def install_workflow(api, root, member):
 
     @api.post('/api/v1/imports/{id_}/ai-mapping')
     def ai_mapping(id_: str, body: AIConsent, user=Depends(member)):
-        from app.deepseek import DeepSeekProvider
+        import httpx
+        from app.deepseek import DeepSeekProvider, MappingResponseError
         with connect(root) as db:
             row = batch(db, id_, user)
             fields = json.loads(row['preview'])['fields']
@@ -102,6 +103,21 @@ def install_workflow(api, root, member):
             from app.model_config import tenant_model_scope
             with tenant_model_scope(root, user['tenant_id']):
                 result = DeepSeekProvider.from_env().suggest({'fields': fields}, authorized=True)
+        except httpx.TimeoutException:
+            raise HTTPException(504, 'DeepSeek 字段映射请求超时，请重试；未自动提交数据') from None
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            reason = {401: '密钥无效或已失效', 402: '账户余额不足',
+                      403: '调用权限不足', 429: '请求频率受限，请稍后重试'}.get(code)
+            reason = reason or f'上游接口返回 HTTP {code}，请检查模型配置或稍后重试'
+            raise HTTPException(502, f'DeepSeek 字段映射失败：{reason}；未自动提交数据') from None
+        except httpx.RequestError:
+            raise HTTPException(503, '无法连接 DeepSeek，请检查服务端网络与代理；未自动提交数据') from None
+        except MappingResponseError as exc:
+            reason = {'truncated': '模型输出被截断', 'empty': '模型返回空内容',
+                      'invalid_response': '模型响应结构异常',
+                      'invalid_mapping': '模型返回的 JSON 不符合字段映射格式'}.get(str(exc), '模型返回的映射无效')
+            raise HTTPException(502, f'DeepSeek 字段映射失败：{reason}，请重试或手动映射；未自动提交数据') from None
         except Exception:
             raise HTTPException(503, 'DeepSeek暂不可用，可继续手动映射；未自动提交数据') from None
         return result
@@ -302,8 +318,12 @@ def install_workflow(api, root, member):
                 'business_key_fields': body.business_key_fields}
 
     @api.get('/api/v1/dashboard/summary')
-    def dashboard_summary(user=Depends(member), start: str | None = None, end: str | None = None, dataset: str = 'default', material: str | None = None):
+    def dashboard_summary(user=Depends(member), start: str | None = None, end: str | None = None, dataset: str = 'default', material: str | None = None, profile: Literal['all', 'auto', 'sales', 'production'] = 'all'):
         if user['role'] != 'owner':
             raise HTTPException(403, '仅老板可查看经营汇总')
         with connect(root) as db:
-            return summarize(active_batches(db, user['tenant_id'], dataset), start, end, material=material)
+            rows = active_batches(db, user['tenant_id'], dataset)
+            if profile != 'all':
+                from app.analytics import dashboard_facts
+                return dashboard_facts(rows, start, end, material, profile)
+            return summarize(rows, start, end, material=material)

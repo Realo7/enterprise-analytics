@@ -61,12 +61,8 @@ function render(data) {
   p.sample_rows.forEach(r => table.append(tableRow([r.source_row, ...r.values])));
   $('samples').replaceChildren(table);
 }
-$('loginForm').addEventListener('submit', async event => {
-  event.preventDefault();
-  try {
-    const result = await request('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: $('username').value, password: $('password').value }) });
-    token = result.token; $('password').value = '';
-    const me = await request('/me'); currentUser = me; $('identity').textContent = `${me.username} · ${me.role === 'owner' ? '老板' : '员工'}`;
+function applyUser(me) {
+    currentUser = me; $('identity').textContent = `${me.username} · ${me.role === 'owner' ? '老板' : '员工'}`;
     $('loginPanel').hidden = true; $('workspace').hidden = false; $('logout').hidden = false;
     $('navDashboard').hidden = me.role !== 'owner';
     if ($('navReports')) $('navReports').hidden = me.role !== 'owner';
@@ -75,6 +71,14 @@ $('loginForm').addEventListener('submit', async event => {
     if ($('documentFromUpload')) $('documentFromUpload').hidden = me.role !== 'owner';
     if ($('navModelSettings')) $('navModelSettings').hidden = me.role !== 'owner';
     if ($('industryFromUpload')) $('industryFromUpload').hidden = me.role !== 'owner';
+    document.dispatchEvent(new Event("sessionStarted"));
+}
+$('loginForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    const result = await request('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: $('username').value, password: $('password').value }) });
+    token = result.token; $('password').value = '';
+    applyUser(await request('/me'));
     message('登录成功');
   } catch (e) { message(e.message); }
 });

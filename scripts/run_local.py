@@ -1,6 +1,7 @@
 """User-launched local preview. Checks health before opening the browser."""
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -26,7 +27,8 @@ def read_health(port):
 
 def matches(result, expected):
     return isinstance(result, dict) and result.get('mode') == 'local-development' and all(
-        result.get(key) == expected[key] for key in ('version', 'build_id', 'workspace_id'))
+        result.get(key) == expected[key] for key in ('version', 'build_id', 'workspace_id')) and (
+            result.get('dev_reload', False) == expected.get('dev_reload', False))
 
 
 def port_available(port):
@@ -56,12 +58,37 @@ def choose_port(expected, probe=read_health, available=port_available):
     return free_port, False, stale_ports
 
 
+def server_command(port):
+    return [sys.executable, '-m', 'uvicorn', 'app.main:app',
+            '--host', '127.0.0.1', '--port', str(port), '--reload',
+            '--reload-dir', str(ROOT / 'app'), '--reload-dir', str(ROOT / 'scripts'),
+            '--reload-include', '*.py']
+
+
+def stop_server(process):
+    if process.poll() is not None:
+        return
+    if os.name == 'nt':
+        process.send_signal(signal.CTRL_BREAK_EVENT)
+    else:
+        process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        if os.name == 'nt':
+            subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], check=False)
+        else:
+            process.kill()
+        process.wait(timeout=5)
+
+
 def main():
     os.chdir(ROOT)
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
     init_demo()
     expected = source_identity()
+    expected['dev_reload'] = True
     try:
         port, reuse, stale = choose_port(expected)
     except RuntimeError as exc:
@@ -75,8 +102,9 @@ def main():
     if not reuse:
         print('正在启动本地服务，请稍候……', flush=True)
         # Child inherits this console; keeping the window open keeps service logs visible.
-        process = subprocess.Popen([sys.executable, '-m', 'uvicorn', 'app.main:app',
-                                    '--host', '127.0.0.1', '--port', str(port)], cwd=ROOT)
+        child_env = {**os.environ, 'ANALYTICS_DEV_RELOAD': '1'}
+        process = subprocess.Popen(server_command(port), cwd=ROOT, env=child_env,
+                                   creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0)
         for _ in range(30):
             if process.poll() is not None:
                 print('服务启动失败，请查看上方错误。')
@@ -85,8 +113,7 @@ def main():
                 break
             time.sleep(1)
         else:
-            process.terminate()
-            process.wait(timeout=5)
+            stop_server(process)
             print('30秒内未收到当前版本响应，请检查端口与防火墙。')
             return 1
     print(f'\n当前版本：{expected["version"]}；支持.xls / .xlsx / .csv')
@@ -99,13 +126,12 @@ def main():
     print('样例文件：' + str(ROOT / 'samples/sales.csv'))
     print('请使用本次自动打开的地址；保留窗口，Ctrl+C停止本次服务。', flush=True)
     webbrowser.open(url)
+    print('热更新已启用：后端代码自动重载，前端文件修改后页面自动刷新。', flush=True)
     if process:
         try:
             process.wait()
         except KeyboardInterrupt:
-            if process.poll() is None:
-                process.terminate()
-                process.wait(timeout=5)
+            stop_server(process)
     return 0
 
 

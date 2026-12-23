@@ -119,6 +119,32 @@ def summarize(rows, start=None, end=None, material=None):
             'amount_observations': counts}, 'period': {'start': start, 'end': end}, 'status': 'ready'}
 
 
+def dashboard_facts(rows, start=None, end=None, material=None, profile='auto'):
+    """Select a business view without mixing unrelated imported records."""
+    production_keys = {'inbound_quantity', 'outbound_quantity', 'loss_quantity', 'loss_rate'}
+    sales_keys = {'order_amount', 'received_amount'}
+    decoded = [(dict(batch), json.loads(batch['records'])) for batch in rows]
+    def matches(record, kind):
+        keys = production_keys if kind == 'production' else sales_keys
+        return bool(keys.intersection(record['values']))
+    available = [kind for kind in ('sales', 'production')
+                 if any(matches(record, kind) for _, records in decoded for record in records)]
+    selected = profile
+    if selected == 'auto':
+        selected = next((kind for _, records in reversed(decoded)
+                         for kind in ('production', 'sales')
+                         if any(matches(record, kind) for record in records)), 'sales')
+    scoped = []
+    for batch, records in decoded:
+        selected_records = [record for record in records if matches(record, selected)]
+        if selected_records:
+            batch['records'] = json.dumps(selected_records)
+            scoped.append(batch)
+    result = summarize(scoped, start, end, material if selected == 'production' else None)
+    result.update(profile=selected, available_profiles=available)
+    return result
+
+
 def fact_pack(rows, start, end, dataset):
     first, last = period(start, end)
     if not first or not last:

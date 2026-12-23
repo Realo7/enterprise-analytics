@@ -23,8 +23,12 @@ def create_app(data_root: Path | None = None):
     api = FastAPI(title='经营数据平台 本地开发版', version=VERSION)
     build = source_identity()  # Freeze identity at startup, including source hash.
     bearer = HTTPBearer(auto_error=False)
-    # Tokens deliberately live only in process memory; restarting invalidates all sessions.
+    dev_reload = os.environ.get('ANALYTICS_DEV_RELOAD') == '1'
     sessions = {}
+    if dev_reload:
+        from app.dev_reload import DevelopmentSessions, install_reload_status
+        sessions = DevelopmentSessions(root)
+        install_reload_status(api)
 
     @api.middleware('http')
     async def headers(request, call_next):
@@ -54,7 +58,7 @@ def create_app(data_root: Path | None = None):
 
     @api.get('/api/v1/health')
     def health():
-        return {'status': 'ok', 'mode': 'local-development', **build}
+        return {'status': 'ok', 'mode': 'local-development', **build, 'dev_reload': dev_reload}
 
     @api.post('/api/v1/auth/login')
     def login(body: Login):

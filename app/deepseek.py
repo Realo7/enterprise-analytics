@@ -26,6 +26,10 @@ class StructureSuggestions(BaseModel):
     mappings: list[Suggestion] = Field(max_length=100)
 
 
+class MappingResponseError(ValueError):
+    """Safe reason codes; never includes model content or credentials."""
+
+
 class DeepSeekProvider:
     def __init__(self, *, api_key: str, model: str, client: httpx.Client | None = None):
         if not api_key or not model:
@@ -67,19 +71,36 @@ class DeepSeekProvider:
                   '只返回JSON对象mappings数组，每项column、target、needs_confirmation。'
                   'target可选business_id、employee_name、business_date、order_amount、received_amount、manufacturer、material_name、specification、department、inbound_quantity、outbound_quantity、loss_quantity、loss_rate或null。'
                   '不确定返回null，needs_confirmation必须为true。不要计算数字，不生成代码。')
+        system += ('\nJSON example: {"mappings":[{"column":1,"target":"order_amount",'
+                   '"needs_confirmation":true}]}. Use only supplied column numbers. '
+                   'For uncertain fields use target null; never invent a target.')
         payload = {'model': self.model, 'messages': [
             {'role': 'system', 'content': system},
             {'role': 'user', 'content': json.dumps({'fields': safe_fields}, ensure_ascii=False)}],
-            'stream': False, 'max_tokens': 1500, 'response_format': {'type': 'json_object'}}
+            'stream': False, 'thinking': {'type': 'disabled'},
+            'max_tokens': 8192, 'response_format': {'type': 'json_object'}}
 
         def call(client):
             response = client.post('https://api.deepseek.com/chat/completions',
                                    headers={'Authorization': f'Bearer {self.api_key}'}, json=payload)
             response.raise_for_status()
-            content = response.json()['choices'][0]['message']['content']
+            try:
+                choice = response.json()['choices'][0]
+                if choice.get('finish_reason') == 'length':
+                    raise MappingResponseError('truncated')
+                content = choice['message']['content']
+            except (KeyError, IndexError, TypeError, ValueError) as exc:
+                if isinstance(exc, MappingResponseError):
+                    raise
+                raise MappingResponseError('invalid_response') from None
+            if isinstance(content, str) and not content.strip():
+                raise MappingResponseError('empty')
             if not isinstance(content, str) or len(content) > 50_000:
                 raise ValueError('模型响应超出范围')
-            result = StructureSuggestions.model_validate_json(content)
+            try:
+                result = StructureSuggestions.model_validate_json(content)
+            except ValueError:
+                raise MappingResponseError('invalid_mapping') from None
             allowed = {f['column'] for f in safe_fields}
             columns = [m.column for m in result.mappings]
             if len(columns) != len(set(columns)) or not set(columns).issubset(allowed):
