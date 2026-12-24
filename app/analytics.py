@@ -62,13 +62,15 @@ def active_batches(db, tenant_id, dataset='default'):
         ORDER BY c.created_at,c.batch_id''', (tenant_id, dataset)).fetchall()
 
 
-def summarize(rows, start=None, end=None, material=None):
+def summarize(rows, start=None, end=None, material=None, *, include_undated_employees=False):
     first, last = period(start, end)
     totals = {'records': 0, 'received_amount': Decimal(0), 'order_amount': Decimal(0)}
     counts = {'received_amount': 0, 'order_amount': 0}
     employees, batches, daily = set(), [], {}
     excluded_dates = 0
     invalid_values = 0
+    calls = deals = deal_observations = 0
+    undated_employees = {}
     revision = hashlib.sha256()
     for batch in rows:
         revision.update((batch['batch_id'] + batch['commit_hash']).encode())
@@ -85,11 +87,20 @@ def summarize(rows, start=None, end=None, material=None):
             if day and ((first and day < first) or (last and day > last)):
                 continue
             totals['records'] += 1
+            employee_point = None
+            if include_undated_employees and day is None:
+                name = str(values.get('employee_name') or '').strip() or '未填写员工'
+                employee_point = undated_employees.setdefault(name, {
+                    'records': 0, 'received_amount': None, 'order_amount': None})
+                employee_point['records'] += 1
+            is_call = bool(str(values.get('call_duration') or '').strip())
+            if is_call:
+                calls += 1
             batch_count += 1
             if values.get('employee_name'):
                 employees.add(values['employee_name'])
             if day:
-                point = daily.setdefault(day.isoformat(), {'received_amount': Decimal(0), 'order_amount': Decimal(0), 'records': 0})
+                point = daily.setdefault(day.isoformat(), {'received_amount': None, 'order_amount': None, 'records': 0})
                 point['records'] += 1
             for key in counts:
                 if values.get(key) is None or values.get(key) == '':
@@ -102,21 +113,37 @@ def summarize(rows, start=None, end=None, material=None):
                     invalid_values += 1
                     continue
                 totals[key] += number
+                if employee_point is not None:
+                    employee_point[key] = (employee_point[key] or Decimal(0)) + number
+                if is_call and key == 'order_amount':
+                    deal_observations += 1
+                    if number > 0:
+                        deals += 1
                 counts[key] += 1
                 if day:
-                    point[key] += number
+                    point[key] = (point[key] or Decimal(0)) + number
         if batch_count:
             batches.append({'batch_id': batch['batch_id'], 'row_count': batch_count, 'created_at': batch['created_at'], 'proposal_id': batch['proposal_id']})
     metrics = {'records': totals['records'], 'employees': len(employees), 'committed_batches': len(batches)}
+    if calls:
+        metrics.update(call_count=calls, deal_count=deals if deal_observations else None)
     for key in counts:
         metrics[key] = format(totals[key], '.2f') if counts[key] else None
-    series = [{'date': day, 'records': item['records'], 'received_amount': format(item['received_amount'], '.2f'),
-               'order_amount': format(item['order_amount'], '.2f')} for day, item in sorted(daily.items())]
+    series = [{'date': day, 'records': item['records'],
+               **{key: format(item[key], '.2f') if item[key] is not None else None for key in counts}}
+              for day, item in sorted(daily.items())]
     from app.production import production_summary
     production = production_summary(rows, first, last, material)
-    return {'metrics': metrics, 'batches': batches, 'trend': series, 'production': production,
+    result = {'metrics': metrics, 'batches': batches, 'trend': series, 'production': production,
             'data_revision': revision.hexdigest()[:16], 'quality': {'undated_records': excluded_dates, 'invalid_amounts': invalid_values,
             'amount_observations': counts}, 'period': {'start': start, 'end': end}, 'status': 'ready'}
+    if include_undated_employees:
+        result['undated_employees'] = [
+            {'name': name, 'records': point['records'],
+             **{key: format(point[key], '.2f') if point[key] is not None else None for key in counts}}
+            for name, point in sorted(undated_employees.items())
+        ]
+    return result
 
 
 def dashboard_facts(rows, start=None, end=None, material=None, profile='auto'):
@@ -125,29 +152,44 @@ def dashboard_facts(rows, start=None, end=None, material=None, profile='auto'):
     sales_keys = {'order_amount', 'received_amount'}
     decoded = [(dict(batch), json.loads(batch['records'])) for batch in rows]
     def matches(record, kind):
+        if kind == 'generic':
+            return not ({'purchase_amount'} | production_keys | sales_keys).intersection(record['values'])
         if 'purchase_amount' in record['values']:
             return kind=='purchase'
         if kind=='purchase':
             return False
         keys = production_keys if kind == 'production' else sales_keys
         return bool(keys.intersection(record['values']))
-    available = [kind for kind in ('sales', 'production','purchase')
+    available = [kind for kind in ('sales', 'production','purchase','generic')
                  if any(matches(record, kind) for _, records in decoded for record in records)]
     selected = profile
     if selected == 'auto':
         selected = next((kind for _, records in reversed(decoded)
                          for kind in ('purchase','production', 'sales')
-                         if any(matches(record, kind) for record in records)), 'sales')
+                         if any(matches(record, kind) for record in records)), 'generic')
     scoped = []
     for batch, records in decoded:
         selected_records = [record for record in records if matches(record, selected)]
         if selected_records:
             batch['records'] = json.dumps(selected_records)
             scoped.append(batch)
-    result = summarize(scoped, start, end, material if selected == 'production' else None)
+    result = summarize(scoped, start, end, material if selected == 'production' else None,
+                       include_undated_employees=selected == 'sales')
     if selected=='purchase':
         from app.purchases import purchase_summary
         result['purchase']=purchase_summary(scoped,start,end)
+    if profile == 'auto' and selected != 'generic' and 'generic' in available:
+        generic = []
+        for batch, records in decoded:
+            extra = [record for record in records if matches(record, 'generic')]
+            if extra:
+                generic.append({**batch, 'records': json.dumps(extra)})
+        result['generic_summary'] = summarize(generic, start, end)
+    if profile == 'auto':
+        result['other_businesses'] = [
+            dashboard_facts(rows, start, end, None, kind)
+            for kind in available if kind not in (selected, 'generic')
+        ]
     result.update(profile=selected, available_profiles=available)
     return result
 

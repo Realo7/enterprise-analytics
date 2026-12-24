@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.database import connect
 from app.analytics import active_batches, business_date, initialize_analytics, summarize
-from app.fields import FieldName, QUANTITIES
+from app.fields import FieldName, QUANTITIES, BUSINESS_METRICS
 
 
 def canonical_values(values):
@@ -41,6 +41,7 @@ class Proposal(BaseModel):
     notes: str = Field(min_length=1, max_length=2000)
     amount_unit: Literal['元', '万元'] = '元'
     preparation_id: str | None = None
+    record_count_only: bool = False
 
 
 class Approval(BaseModel):
@@ -146,9 +147,13 @@ def install_workflow(api, root, member):
             targets = [m.target for m in body.mappings if m.target]
             if set(columns) != {f['column'] for f in fields} or len(columns) != len(set(columns)) or len(targets) != len(set(targets)):
                 raise HTTPException(422, '每列必须选择一次，标准字段不能重复映射')
-            if not targets:
+            if not targets and not body.record_count_only:
                 raise HTTPException(422, '至少映射一个字段')
+            if body.record_count_only and BUSINESS_METRICS.intersection(targets):
+                raise HTTPException(422, '已有业务指标，请按标准字段入库')
             payload = body.model_dump()
+            if not body.record_count_only:
+                payload.pop('record_count_only')
             payload['source_fields'] = fields
             if preparation:
                 payload['preparation_hash']=preparation['content_hash']
@@ -221,7 +226,7 @@ def install_workflow(api, root, member):
                         (user['id'],'随字段映射一并确认明细',datetime.now(timezone.utc).isoformat(),doc['id']))
             if body.publish:
                 targets={m['target'] for m in config['mappings']}
-                if not targets.intersection({'order_amount','received_amount','purchase_amount','loss_rate',*QUANTITIES}):
+                if not targets.intersection(BUSINESS_METRICS) and not config.get('record_count_only'):
                     raise HTTPException(422,'缺少可展示的数量或金额，请重新建议字段后提交')
             db.execute('UPDATE mapping_proposals SET status=?,approved_by=? WHERE id=? AND status=?', ('approved', user['id'], id_, 'pending'))
             db.execute('INSERT OR IGNORE INTO field_templates VALUES(?,?,?,?,?)',
@@ -231,7 +236,7 @@ def install_workflow(api, root, member):
                            (secrets.token_hex(16), user['tenant_id'], user['id'], 'mapping.approve', id_, datetime.now(timezone.utc).isoformat()))
             if body.publish:
                 result=commit_batch(db,row['batch_id'],Commit(proposal_id=id_,content_hash=body.content_hash),user,True)
-                profile='purchase' if 'purchase_amount' in targets else 'production' if targets.intersection((*QUANTITIES,'loss_rate')) else 'sales'
+                profile='generic' if config.get('record_count_only') else 'purchase' if 'purchase_amount' in targets else 'production' if targets.intersection((*QUANTITIES,'loss_rate')) else 'sales'
                 return {**result,'profile':profile,'dataset':'default','message':'审批通过，数据已入库'}
         return {'status': 'approved', 'message': '字段模板已保存，可核对入库预览'}
 
@@ -357,8 +362,7 @@ def install_workflow(api, root, member):
         if not normalized and not skipped_duplicates:
             raise HTTPException(422, '没有可入库记录')
         if publishing:
-            metrics={'order_amount','received_amount','purchase_amount','loss_rate',*QUANTITIES}
-            if not any(any(r['values'].get(k) not in (None,'') for k in metrics) for r in normalized):
+            if not proposal_config.get('record_count_only') and not any(any(r['values'].get(k) not in (None,'') for k in BUSINESS_METRICS) for r in normalized):
                 raise HTTPException(422,'没有有效的数量或金额，未入库，请检查映射')
             from app.documents import footer_kind
             if not proposal_config.get('preparation_id') and any(footer_kind(r['values']) in ('subtotal','payable','freight') for r in records):
@@ -383,7 +387,7 @@ def install_workflow(api, root, member):
                 'business_key_fields': body.business_key_fields}
 
     @api.get('/api/v1/dashboard/summary')
-    def dashboard_summary(user=Depends(member), start: str | None = None, end: str | None = None, dataset: str = 'default', material: str | None = None, profile: Literal['all', 'auto', 'sales', 'production','purchase'] = 'all'):
+    def dashboard_summary(user=Depends(member), start: str | None = None, end: str | None = None, dataset: str = 'default', material: str | None = None, profile: Literal['all', 'auto', 'sales', 'production','purchase','generic'] = 'all'):
         if user['role'] != 'owner':
             raise HTTPException(403, '仅老板可查看经营汇总')
         with connect(root) as db:

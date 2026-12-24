@@ -5,15 +5,10 @@ function element(tag, text, className) {
   return el;
 }
 const datasetInput = document.createElement('input'); datasetInput.value='default'; datasetInput.maxLength=60;
-const profileSelect=document.createElement('select');
-for(const [value,label] of [['auto','自动（按最近入库业务）'],['sales','销售经营'],['production','生产经营']])profileSelect.append(new Option(label,value));
-profileSelect.append(new Option('仓储采购','purchase'));
-const profileLabel=element('label','业务视图');profileLabel.append(profileSelect);
 const datasetLabel=element('label','数据集'); datasetLabel.append(datasetInput);
 const materialSelect=document.createElement('select'); materialSelect.append(new Option('全部物料',''));
 const materialLabel=element('label','物料范围'); materialLabel.append(materialSelect);
 const toolbar=document.querySelector('#dashboardPanel .periodFilter'); toolbar.prepend(datasetLabel,materialLabel);
-toolbar.prepend(profileLabel);
 const fullButton=element('button','全屏展示'); const backButton=element('button','返回工作台');
 const layoutButton=element('button','设置指标顺序与名称');
 toolbar.append(layoutButton,fullButton,backButton);
@@ -93,10 +88,78 @@ function donut(ctx,items) {
   });
   ctx.textAlign='center';ctx.fillStyle='#f1f8ff';ctx.font='28px Microsoft YaHei';ctx.fillText(String(total),cx,cy+3);ctx.font='11px Microsoft YaHei';ctx.fillText('展示单据',cx,cy+24);ctx.textAlign='left';
 }
+function validPoints(points,key){
+  return (points||[]).filter(p=>p[key]!==null && p[key]!==undefined && p[key]!=='' && Number.isFinite(Number(p[key])));
+}
+function availableChart(grid,title,points,key,color,kind='bar'){
+  const valid=validPoints(points,key);
+  if(!valid.length)return;
+  const ctx=chartCanvas(grid,title);
+  if(kind==='line')lineChart(ctx,valid,key,color);else barChart(ctx,valid,key,color);
+}
+function batchChart(grid,data,title='各入库批次 · 记录数'){
+  availableChart(grid,title,(data.batches||[]).map((b,i)=>({name:'批次 '+(i+1)+' · '+b.batch_id.slice(0,6),records:b.row_count})),'records','#9a85ff');
+}
+function renderGeneric(content,data,heading){
+  if(heading)content.append(element('h3',heading));
+  content.append(element('p','基础统计只使用已审批的记录。未知业务字段可在 AI 行业分析中确认指标口径。','screenExplanation'));
+  const cards=element('div',undefined,'screenMetrics');
+  for(const [label,value] of [['有效批次',data.metrics.committed_batches],['业务记录数',data.metrics.records]]){
+    const card=element('div',undefined,'screenMetric');card.append(element('small',label),element('b',String(value)));cards.append(card);
+  }
+  content.append(cards);
+  if(!data.metrics.records){
+    content.append(element('p','当前范围内暂无已审批入库记录。','screenExplanation'));return;
+  }
+  const grid=element('div',undefined,'screenGrid');content.append(grid);
+  availableChart(grid,'每日记录趋势',data.trend,'records','#37d8ef','line');
+  batchChart(grid,data);
+}
+function renderBusinessCharts(grid,data){
+  if(data.profile==='purchase'){
+    const p=data.purchase;
+    availableChart(grid,'每日采购金额（元）',p.dates.filter(x=>x.name!=='未填日期'),'amount','#37d8ef','line');
+    availableChart(grid,'商品采购金额 TOP7',p.materials.filter(x=>x.name!=='未填商品'),'amount','#4c9cff');
+    availableChart(grid,'供应商采购金额 TOP7',p.suppliers.filter(x=>x.name!=='未填供应商'),'amount','#f5b657');
+    if(!grid.children.length && p.count)availableChart(grid,'采购金额合计（元）',[{name:'当前范围',amount:p.total}],'amount','#37d8ef');
+  }else if(data.profile==='production'){
+    const g=data.production.groups;
+    availableChart(grid,'损耗率趋势 · 单据均值 %',g.days,'avg_loss_rate','#37d8ef','line');
+    availableChart(grid,'生产部门 · 单据数 TOP7',g.departments,'records','#4c9cff');
+    if(g.materials.length)donut(chartCanvas(grid,'物料结构 · 单据占比'),g.materials);
+    availableChart(grid,'生产部门 · 平均单据损耗率 TOP7 %',g.departments,'avg_loss_rate','#f5b657');
+    availableChart(grid,'生产厂家 · 单据数 TOP7',g.manufacturers,'records','#34cdb3');
+    availableChart(grid,'每日业务量 · 单据数',g.days,'records','#9a85ff','line');
+    if(!grid.children.length && data.production.homogeneous_quantities){
+      const m=data.production.metrics;
+      availableChart(grid,'数量对比 · 同一物料规格',[{name:'入库',value:m.inbound_quantity},{name:'出库',value:m.outbound_quantity},{name:'损耗',value:m.loss_quantity}],'value','#4c9cff');
+    }
+  }else{
+    availableChart(grid,'实收金额趋势',data.trend,'received_amount','#37d8ef','line');
+    availableChart(grid,'成交金额趋势',data.trend,'order_amount','#4c9cff','line');
+    availableChart(grid,'业务记录趋势',data.trend,'records','#f5b657','line');
+    const employeeRows=data.undated_employees||[];
+    const prefix=data.trend.length?'无日期记录 · ':'';
+    availableChart(grid,prefix+'员工实收金额对比 · TOP7',employeeRows,'received_amount','#37d8ef');
+    availableChart(grid,prefix+'员工成交金额对比 · TOP7',employeeRows,'order_amount','#4c9cff');
+    availableChart(grid,prefix+'员工业务记录对比 · TOP7',employeeRows,'records','#f5b657');
+  }
+  if(!grid.children.length)batchChart(grid,data);
+  if(!grid.children.length)grid.append(element('p','当前筛选范围没有可展示的数据。','screenExplanation'));
+}
+function renderOtherBusinesses(content,data){
+  for(const extra of data.other_businesses||[]){
+    if(!extra.metrics.records)continue;
+    const names={sales:'销售经营',production:'生产经营',purchase:'仓储采购'};
+    content.append(element('h3',names[extra.profile]+' · 其他已入库业务'));
+    const grid=element('div',undefined,'screenGrid');content.append(grid);renderBusinessCharts(grid,extra);
+  }
+  if(data.generic_summary?.metrics.records)renderGeneric(content,data.generic_summary,'基础统计 · 其他已入库表格');
+}
 async function refreshDashboard() {
   const ownerId=currentUser?.id;
   try {
-    const query=new URLSearchParams({dataset:datasetInput.value || 'default',profile:profileSelect.value});
+    const query=new URLSearchParams({dataset:datasetInput.value || 'default',profile:'auto'});
     if($('dashboardStart').value)query.set('start',$('dashboardStart').value);
     if($('dashboardEnd').value)query.set('end',$('dashboardEnd').value);
     if(materialSelect.value)query.set('material',materialSelect.value);
@@ -113,6 +176,12 @@ async function refreshDashboard() {
     for(const name of data.production.material_options)materialSelect.append(new Option(name,name));materialSelect.value=selected;
     document.body.classList.add('screenMode');view('dashboardPanel');
     const content=$('dashboardPanel').querySelector('.empty');content.className='empty screenContent';chartObserver.disconnect();content.replaceChildren();
+    if(data.profile==='generic'){
+      layoutButton.hidden=materialLabel.hidden=true;
+      $('dashboardPanel').querySelector('h2').textContent='企业经营大屏';
+      renderGeneric(content,data);
+      return;
+    }
     if(data.profile==='purchase'){
       layoutButton.hidden=materialLabel.hidden=true;
       $('dashboardPanel').querySelector('h2').textContent='仓储采购经营大屏';
@@ -123,9 +192,8 @@ async function refreshDashboard() {
         const card=element('div',undefined,'screenMetric');card.append(element('small',label),element('b',String(value)));cards.append(card);
       }
       const grid=element('div',undefined,'screenGrid');content.append(cards,grid);
-      lineChart(chartCanvas(grid,'每日采购金额（元）'),p.dates.filter(x=>x.name!=='未填日期'),'amount','#37d8ef');
-      barChart(chartCanvas(grid,'商品采购金额 TOP7'),p.materials,'amount','#4c9cff');
-      barChart(chartCanvas(grid,'供应商采购金额 TOP7'),p.suppliers,'amount','#f5b657');
+      renderBusinessCharts(grid,data);
+      renderOtherBusinesses(content,data);
       return;
     }
     const prod=data.production; const isProduction=data.profile==='production';
@@ -138,35 +206,32 @@ async function refreshDashboard() {
     const metrics=isProduction?prod.metrics:data.metrics;
     if(data.quality.undated_records){
       const filtered=Boolean($('dashboardStart').value || $('dashboardEnd').value);
-      content.append(element('p',`有 ${data.quality.undated_records} 条记录缺少业务日期，${filtered?'已被日期筛选排除；清空起止日期可查看总量':'已计入总量，无法展示日期趋势'}。`,'screenExplanation'));
+      content.append(element('p',`有 ${data.quality.undated_records} 条记录缺少业务日期，${filtered?'已被日期筛选排除；清空起止日期可查看总量':isProduction?'已计入总量，无法展示日期趋势':'已计入总量，按员工展示对比；填写实际业务日期后才能生成日趋势'}。`,'screenExplanation'));
     }
-    const definitions=layout.cards.map(card=>[card.metric,card.title,card.metric==='avg_loss_rate'?'%':card.metric==='records'?'条':'']);
+    const definitions=layout.cards.filter(card=>metrics[card.metric]!==null && metrics[card.metric]!==undefined).map(card=>[card.metric,card.title,card.metric==='avg_loss_rate'?'%':card.metric==='records'?'条':'']);
+    if(!isProduction && metrics.call_count) definitions.push(['call_count','通话次数','次'],['deal_count','成交笔数','笔']);
     const cards=element('div',undefined,'screenMetrics');
     for(const [key,label,unit] of definitions){const card=element('div',undefined,'screenMetric');card.append(element('small',label),element('b',metrics[key]===null?'—':String(metrics[key]??'—')+unit));cards.append(card);}content.append(cards);
     if(isProduction)content.append(element('p',prod.rate_definition+' '+prod.quantity_note+(prod.inconsistent_rates?` 有${prod.inconsistent_rates}条原表损耗率与数量计算不一致。`:''),'screenExplanation'));
     if(isProduction && prod.homogeneous_quantities)content.append(element('p',`当前物料与规格：入库 ${metrics.inbound_quantity ?? '缺失'} · 出库 ${metrics.outbound_quantity ?? '缺失'} · 损耗 ${metrics.loss_quantity ?? '缺失'}（原表计量单位）`,'screenExplanation'));
     const grid=element('div',undefined,'screenGrid');grid.classList.toggle('productionGrid',isProduction);content.append(grid);
-    if(isProduction){
-      lineChart(chartCanvas(grid,'损耗率趋势 · 单据均值 %'),prod.groups.days,'avg_loss_rate','#37d8ef');
-      barChart(chartCanvas(grid,'生产部门 · 单据数 TOP7'),prod.groups.departments,'records','#4c9cff');
-      donut(chartCanvas(grid,'物料结构 · 单据占比'),prod.groups.materials);
-      barChart(chartCanvas(grid,'生产部门 · 平均单据损耗率 TOP7 %'),prod.groups.departments,'avg_loss_rate','#f5b657');
-      barChart(chartCanvas(grid,'生产厂家 · 单据数 TOP7'),prod.groups.manufacturers,'records','#34cdb3');
-      lineChart(chartCanvas(grid,'每日业务量 · 单据数'),prod.groups.days,'records','#9a85ff');
-    }else{
-      lineChart(chartCanvas(grid,'实收金额趋势'),data.trend,'received_amount','#37d8ef');
-      lineChart(chartCanvas(grid,'成交金额趋势'),data.trend,'order_amount','#4c9cff');
-      lineChart(chartCanvas(grid,'业务记录趋势'),data.trend,'records','#f5b657');
-    }
+    renderBusinessCharts(grid,data);
     const details=document.createElement('details');details.append(element('summary','查看指标明细'));
-    const table=document.createElement('table');table.append(tableRow(['日期','记录数',isProduction?'平均单据损耗率 %':'实收金额']));
-    for(const p of isProduction?prod.groups.days:data.trend)table.append(tableRow([p.name || p.date,p.records,isProduction?p.avg_loss_rate:p.received_amount]));details.append(table);content.append(details);
+    if(isProduction || data.trend.length){
+      const table=document.createElement('table');table.append(tableRow(['日期','记录数',isProduction?'平均单据损耗率 %':'实收金额']));
+      for(const p of isProduction?prod.groups.days:data.trend)table.append(tableRow([p.name || p.date,p.records,isProduction?p.avg_loss_rate:p.received_amount]));details.append(table);
+    }
+    if(!isProduction && data.undated_employees?.length){
+      const table=document.createElement('table');table.append(tableRow(['员工（无业务日期）','记录数','实收金额','成交金额']));
+      for(const p of data.undated_employees)table.append(tableRow([p.name,p.records,p.received_amount??'—',p.order_amount??'—']));details.append(table);
+    }
+    content.append(details);
+    renderOtherBusinesses(content,data);
   }catch(e){message(e.message);}
 }
 $('navDashboard').onclick=refreshDashboard;$('refreshDashboard').onclick=refreshDashboard;materialSelect.onchange=refreshDashboard;
-profileSelect.onchange=()=>{materialSelect.value='';refreshDashboard();};
 datasetInput.onchange=()=>{materialSelect.value='';refreshDashboard();};
-document.addEventListener('sessionReset',()=>{profileSelect.value='auto';datasetInput.value='default';materialSelect.value='';$('dashboardStart').value='';$('dashboardEnd').value='';});
+document.addEventListener('sessionReset',()=>{datasetInput.value='default';materialSelect.value='';$('dashboardStart').value='';$('dashboardEnd').value='';});
 $('logout').addEventListener('click',()=>document.body.classList.remove('screenMode'));
 layoutButton.onclick=async()=>{
   try{

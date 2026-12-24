@@ -75,6 +75,7 @@ class DeepSeekProvider:
                    '"needs_confirmation":true}]}. Use only supplied column numbers. '
                    'For uncertain fields use target null; never invent a target.')
         system += '采购进货单的金额用purchase_amount，单价用purchase_price，数量用inbound_quantity，商品名称用material_name。每个标准字段最多使用一次。'
+        system += '电销明细：员工名用employee_name，客户名用customer_name，通话时长用call_duration，是否继续跟进用follow_up，成交金额用order_amount，回款金额用received_amount。'
         payload = {'model': self.model, 'messages': [
             {'role': 'system', 'content': system},
             {'role': 'user', 'content': json.dumps({'fields': safe_fields}, ensure_ascii=False)}],
@@ -99,14 +100,19 @@ class DeepSeekProvider:
             if not isinstance(content, str) or len(content) > 50_000:
                 raise ValueError('模型响应超出范围')
             try:
-                result = StructureSuggestions.model_validate_json(content)
+                from app.sales_mapping import normalize_suggestions
+                rows, local = normalize_suggestions(content, safe_fields)
+                result = StructureSuggestions(mappings=rows)
             except ValueError:
                 raise MappingResponseError('invalid_mapping') from None
             allowed = {f['column'] for f in safe_fields}
             columns = [m.column for m in result.mappings]
             if len(columns) != len(set(columns)) or not set(columns).issubset(allowed):
                 raise ValueError('模型返回重复或不存在的列')
-            return result.model_dump()
+            output = result.model_dump()
+            if local:
+                output['local_columns'] = local
+            return output
 
         if self.client is not None:
             return call(self.client)

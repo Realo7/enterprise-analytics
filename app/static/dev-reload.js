@@ -38,7 +38,6 @@
       sessionStorage.removeItem(viewKey);
       if(savedView && currentUser?.role==='owner'){
         datasetInput.value=savedView.dataset || 'default';
-        profileSelect.value=savedView.profile || 'auto';
         $('dashboardStart').value=savedView.start || '';
         $('dashboardEnd').value=savedView.end || '';
         await refreshDashboard();
@@ -59,7 +58,7 @@
             saveToken();
             try {
               if(!$('dashboardPanel').hidden)sessionStorage.setItem(viewKey,JSON.stringify({
-                dataset:datasetInput.value,profile:profileSelect.value,
+                dataset:datasetInput.value,
                 start:$('dashboardStart').value,end:$('dashboardEnd').value
               }));
             } catch {}

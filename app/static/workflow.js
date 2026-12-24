@@ -64,12 +64,14 @@ proposeButton.onclick=async()=>{
   const version=mappingVersion;
   const mappings=[...$('fields').querySelectorAll('select')].map(el=>({column:Number(el.dataset.column),target:el.value||null}));
   const targets=mappings.map(m=>m.target).filter(Boolean);
-  if(!targets.length){mappingStatus.textContent='请至少选择一个标准字段。';return;}
+  const supported=new Set(['order_amount','received_amount','purchase_amount','loss_rate','inbound_quantity','outbound_quantity','loss_quantity']);
+  const recordCountOnly=!targets.some(target=>supported.has(target));
+  if(recordCountOnly && !confirm('本表没有已确认的金额、数量或损耗指标。是否先提交审批，生成基础记录数与批次图表？未映射字段仅保留在原文件中，可在AI行业分析中另行确认业务指标。'))return;
   if(new Set(targets).size!==targets.length){mappingStatus.textContent='多个表头对应同一个标准字段，请调整后再提交。';return;}
   lockMapping(true);mappingStatus.textContent='正在提交审批…';
   try{
     await request(`/imports/${currentImport}/mapping-proposals`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-      mappings,notes:notes.value.trim()||'无补充说明',amount_unit:amountUnit.value,preparation_id:currentPreparation
+      mappings,notes:notes.value.trim()||'无补充说明',amount_unit:amountUnit.value,preparation_id:currentPreparation,record_count_only:recordCountOnly
     })});
     if(version!==mappingVersion)return;
     proposeButton.textContent='等待老板审批';
@@ -97,10 +99,10 @@ async function suggestMapping(){
       }
       el.value=value&&!used.has(value)&&(fixed||!reserved.has(value))?value:'';
       if(el.value){used.add(el.value);count++;}
-      el.closest('tr').lastElementChild.textContent=!el.value?'不使用':ai===el.value?'AI 建议':'预匹配';
+      el.closest('tr').lastElementChild.textContent=!el.value?'不使用':ai===el.value&&!result.local_columns?.includes(col)?'AI 建议':'预匹配';
     }
     aiButton.hidden=true;
-    mappingStatus.textContent=`已匹配 ${count} / ${controls.length} 列，核对后点击提交即可。`;
+    mappingStatus.textContent=(result.local_columns?.length?`本地规则补齐 ${result.local_columns.length} 列。`:'')+`已匹配 ${count} / ${controls.length} 列，核对后点击提交即可。`;
   }catch(e){
     if(version===mappingVersion)aiButton.hidden=false;
     if(version===mappingVersion)mappingStatus.textContent=e.message+'。可重试或手动选择字段后提交。';
@@ -136,6 +138,7 @@ reviewButton.onclick = async () => {
       const text = document.createElement('p');
       text.textContent = `${item.status === 'approved' ? '已确认' : '待老板确认'} · ${item.body.notes} · 原表金额单位 ${item.body.amount_unit || '历史未声明'}`;
       article.append(text);
+      if(item.body.record_count_only)article.append(element('p','基础大屏仅统计已确认的记录数，未定义的金额和业务指标不计算。','notice'));
       for (const mapping of item.body.mappings) {
         const p = document.createElement('p'); const field = item.body.source_fields.find(f => f.column === mapping.column);
         p.textContent = `${field?.source_name || mapping.column} → ${fieldLabels[mapping.target] || '不使用'}`; article.append(p);
@@ -163,7 +166,7 @@ reviewButton.onclick = async () => {
             if(session!==token)return;
             hint.textContent='已入库 '+r.row_count+' 条';
             if(reviewPanel.hidden)return;
-            datasetInput.value=r.dataset;profileSelect.value=r.profile;materialSelect.value='';
+            datasetInput.value=r.dataset;materialSelect.value='';
             $('dashboardStart').value=$('dashboardEnd').value='';
             reviewPanel.hidden=true;message(hint.textContent);await refreshDashboard();
           }catch(e){hint.textContent=e.message;approve.disabled=false;}

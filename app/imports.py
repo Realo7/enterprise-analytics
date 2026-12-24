@@ -11,6 +11,8 @@ MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 5000
 MAX_COLUMNS = 100
 ALIASES = {
+    '员工名': 'employee_name', '客户名': 'customer_name', '客户姓名': 'customer_name',
+    '通话时长': 'call_duration', '是否继续跟进': 'follow_up', '成交金额': 'order_amount',
     '单据编号': 'business_id', '员工姓名': 'employee_name',
     '生产厂家': 'manufacturer', '物料名称': 'material_name', '规格型号': 'specification',
     '生产部门': 'department', '入库数量': 'inbound_quantity', '出库数量': 'outbound_quantity',

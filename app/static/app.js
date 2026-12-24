@@ -4,7 +4,7 @@ let selectedFile = null;
 let currentImport = null;
 let currentPreparation = null;
 let currentUser = null;
-const fieldLabels = { business_id: '订单/业务编号', employee_name: '员工姓名', business_date: '业务日期', order_amount: '成交金额', received_amount: '实收金额', manufacturer:'生产厂家', material_name:'物料名称', specification:'规格型号', department:'生产部门', inbound_quantity:'入库数量', outbound_quantity:'出库数量', loss_quantity:'损耗数量', loss_rate:'损耗率（小数或%）' };
+const fieldLabels = { business_id: '订单/业务编号', employee_name: '员工姓名', business_date: '业务日期', order_amount: '成交金额', received_amount: '实收金额', customer_name:'客户姓名', call_duration:'通话时长', follow_up:'是否继续跟进', manufacturer:'生产厂家', material_name:'物料名称', specification:'规格型号', department:'生产部门', inbound_quantity:'入库数量', outbound_quantity:'出库数量', loss_quantity:'损耗数量', loss_rate:'损耗率（小数或%）' };
 Object.assign(fieldLabels,{purchase_amount:'采购金额',purchase_price:'采购单价',supplier:'供应商',warehouse:'仓库',location:'库位',unit:'计量单位'});
 async function request(path, options = {}) {
   const headers = { ...(options.headers || {}) };
