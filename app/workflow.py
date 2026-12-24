@@ -44,6 +44,7 @@ class Proposal(BaseModel):
 
 
 class Approval(BaseModel):
+    publish: bool = False
     content_hash: str
 
 
@@ -96,7 +97,7 @@ def install_workflow(api, root, member):
             row = batch(db, id_, user)
             fields = json.loads(row['preview'])['fields']
             if body.preparation_id:
-                prepared=db.execute("SELECT body FROM document_reviews WHERE id=? AND batch_id=? AND tenant_id=? AND status='approved'",(body.preparation_id,id_,user['tenant_id'])).fetchone()
+                prepared=db.execute("SELECT body FROM document_reviews WHERE id=? AND batch_id=? AND tenant_id=? AND status IN ('draft','approved')",(body.preparation_id,id_,user['tenant_id'])).fetchone()
                 if not prepared:raise HTTPException(409,'解析版本未确认或不属于本文件')
                 fields=json.loads(prepared['body'])['fields']
         try:
@@ -125,15 +126,22 @@ def install_workflow(api, root, member):
     @api.post('/api/v1/imports/{id_}/mapping-proposals')
     def propose(id_: str, body: Proposal, user=Depends(member)):
         with connect(root) as db:
+            db.execute('BEGIN IMMEDIATE')
             row = batch(db, id_, user)
+            if db.execute('SELECT 1 FROM committed_batches WHERE tenant_id=? AND batch_id=?',
+                          (user['tenant_id'],id_)).fetchone():
+                raise HTTPException(409,'该批次已入库，无需再次提交审批')
             fields = json.loads(row['preview'])['fields']
             preparation=None
             if json.loads(row['preview']).get('document_candidate') and not body.preparation_id:
                 raise HTTPException(409,'该表含单据标题或结算区，请先确认单据解析，再使用标准明细映射')
             if body.preparation_id:
-                preparation=db.execute("SELECT body,content_hash FROM document_reviews WHERE id=? AND batch_id=? AND tenant_id=? AND status='approved'",(body.preparation_id,id_,user['tenant_id'])).fetchone()
+                preparation=db.execute("SELECT body,content_hash FROM document_reviews WHERE id=? AND batch_id=? AND tenant_id=? AND status IN ('draft','approved')",(body.preparation_id,id_,user['tenant_id'])).fetchone()
                 if not preparation:raise HTTPException(409,'解析版本未确认或不属于本文件')
-                fields=json.loads(preparation['body'])['fields']
+                document=json.loads(preparation['body'])
+                if document['quality']['blocking']:
+                    raise HTTPException(422,'单据校验不通过，请先核对明细和合计')
+                fields=document['fields']
             columns = [m.column for m in body.mappings]
             targets = [m.target for m in body.mappings if m.target]
             if set(columns) != {f['column'] for f in fields} or len(columns) != len(set(columns)) or len(targets) != len(set(targets)):
@@ -142,9 +150,19 @@ def install_workflow(api, root, member):
                 raise HTTPException(422, '至少映射一个字段')
             payload = body.model_dump()
             payload['source_fields'] = fields
-            if preparation:payload['preparation_hash']=preparation['content_hash']
+            if preparation:
+                payload['preparation_hash']=preparation['content_hash']
+                payload['document_summary']={'rows':len(document['records']),'totals':document['totals'],
+                    'warnings':document['quality']['warnings'],'start':document['detail_start'],'end':document['detail_end']}
             encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True)
             digest = hashlib.sha256(encoded.encode()).hexdigest()
+            previous = db.execute("""SELECT id, status, content_hash FROM mapping_proposals
+                WHERE tenant_id=? AND batch_id=? AND author_id=? AND status='pending'
+                ORDER BY created_at DESC LIMIT 1""",(user['tenant_id'],id_,user['id'])).fetchone()
+            if previous:
+                if previous['content_hash']==digest:
+                    return dict(previous)
+                raise HTTPException(409,'该文件已有待审批版本，请在字段审批中查看')
             id_new = secrets.token_hex(16)
             db.execute('INSERT INTO mapping_proposals VALUES(?,?,?,?,?,?,?,?,?)',
                        (id_new, user['tenant_id'], id_, user['id'], encoded, digest, 'pending', None, datetime.now(timezone.utc).isoformat()))
@@ -153,13 +171,29 @@ def install_workflow(api, root, member):
     @api.get('/api/v1/mapping-proposals')
     def proposals(user=Depends(member)):
         with connect(root) as db:
-            query = 'SELECT * FROM mapping_proposals WHERE tenant_id=?'
+            query = """SELECT p.*, i.filename, u.username AS author_name, c.proposal_id AS committed_id
+                FROM mapping_proposals p
+                JOIN imports i ON i.id=p.batch_id AND i.tenant_id=p.tenant_id
+                JOIN users u ON u.id=p.author_id AND u.tenant_id=p.tenant_id
+                LEFT JOIN committed_batches c ON c.batch_id=p.batch_id AND c.tenant_id=p.tenant_id
+                WHERE p.tenant_id=?"""
             args = [user['tenant_id']]
             if user['role'] != 'owner':
-                query += ' AND author_id=?'
+                query += ' AND p.author_id=?'
                 args.append(user['id'])
-            rows = db.execute(query + ' ORDER BY created_at DESC LIMIT 100', args).fetchall()
+            rows = db.execute(query + " ORDER BY (p.status='pending') DESC, p.created_at DESC LIMIT 100", args).fetchall()
             return {'items': [{**dict(r), 'body': json.loads(r['body'])} for r in rows]}
+
+    @api.post('/api/v1/mapping-proposals/{id_}/return')
+    def return_mapping(id_:str,user=Depends(member)):
+        if user['role']!='owner':
+            raise HTTPException(403,'只有老板可退回')
+        with connect(root) as db:
+            changed=db.execute("UPDATE mapping_proposals SET status='returned' WHERE id=? AND tenant_id=? AND status='pending'",
+                               (id_,user['tenant_id']))
+            if not changed.rowcount:
+                raise HTTPException(409,'申请不存在或已处理')
+        return {'status':'returned'}
 
     @api.post('/api/v1/mapping-proposals/{id_}/approve')
     def approve(id_: str, body: Approval, user=Depends(member)):
@@ -172,12 +206,33 @@ def install_workflow(api, root, member):
                 raise HTTPException(404, '记录不存在')
             if row['content_hash'] != body.content_hash:
                 raise HTTPException(409, '确认内容已变化，请重新查看')
+            if row['status']=='returned':
+                raise HTTPException(409,'申请已退回，请重新提交')
+            config=json.loads(row['body'])
+            if config.get('preparation_id'):
+                doc=db.execute('SELECT * FROM document_reviews WHERE tenant_id=? AND batch_id=? AND id=?',
+                    (user['tenant_id'],row['batch_id'],config['preparation_id'])).fetchone()
+                if not doc or doc['content_hash']!=config['preparation_hash'] or json.loads(doc['body'])['quality']['blocking']:
+                    raise HTTPException(409,'单据版本已变化或明细校验失败，请重新核对')
+                if doc['status']=='draft':
+                    if not body.publish:
+                        raise HTTPException(409,'请同时确认单据、字段和入库')
+                    db.execute("UPDATE document_reviews SET status='approved',approved_by=?,notes=?,confirmed_at=? WHERE id=?",
+                        (user['id'],'随字段映射一并确认明细',datetime.now(timezone.utc).isoformat(),doc['id']))
+            if body.publish:
+                targets={m['target'] for m in config['mappings']}
+                if not targets.intersection({'order_amount','received_amount','purchase_amount','loss_rate',*QUANTITIES}):
+                    raise HTTPException(422,'缺少可展示的数量或金额，请重新建议字段后提交')
             db.execute('UPDATE mapping_proposals SET status=?,approved_by=? WHERE id=? AND status=?', ('approved', user['id'], id_, 'pending'))
             db.execute('INSERT OR IGNORE INTO field_templates VALUES(?,?,?,?,?)',
                        (secrets.token_hex(16), user['tenant_id'], id_, row['body'], datetime.now(timezone.utc).isoformat()))
             if row['status'] == 'pending':
                 db.execute('INSERT INTO audit_logs VALUES(?,?,?,?,?,?)',
                            (secrets.token_hex(16), user['tenant_id'], user['id'], 'mapping.approve', id_, datetime.now(timezone.utc).isoformat()))
+            if body.publish:
+                result=commit_batch(db,row['batch_id'],Commit(proposal_id=id_,content_hash=body.content_hash),user,True)
+                profile='purchase' if 'purchase_amount' in targets else 'production' if targets.intersection((*QUANTITIES,'loss_rate')) else 'sales'
+                return {**result,'profile':profile,'dataset':'default','message':'审批通过，数据已入库'}
         return {'status': 'approved', 'message': '字段模板已保存，可核对入库预览'}
 
     @api.get('/api/v1/field-templates')
@@ -192,133 +247,143 @@ def install_workflow(api, root, member):
     def commit(id_: str, body: Commit, user=Depends(member)):
         with connect(root) as db:
             db.execute('BEGIN IMMEDIATE')
-            batch(db, id_, user)
-            proposal = db.execute('SELECT * FROM mapping_proposals WHERE id=? AND tenant_id=? AND batch_id=?',
-                                  (body.proposal_id, user['tenant_id'], id_)).fetchone()
-            if not proposal or proposal['status'] != 'approved':
-                raise HTTPException(422, '请先由老板确认当前批次的字段映射')
-            if proposal['content_hash'] != body.content_hash:
-                raise HTTPException(409, '字段版本已变化')
-            payload = db.execute('SELECT * FROM batch_payloads WHERE batch_id=? AND tenant_id=?',
-                                 (id_, user['tenant_id'])).fetchone()
-            if not payload:
-                raise HTTPException(422, '旧预览没有全量数据，请重新上传原文件')
-            records = json.loads(payload['records'])
-            proposal_config=json.loads(proposal['body'])
-            if proposal_config.get('preparation_id'):
-                prepared=db.execute("SELECT body,content_hash FROM document_reviews WHERE id=? AND batch_id=? AND tenant_id=? AND status='approved'",(proposal_config['preparation_id'],id_,user['tenant_id'])).fetchone()
-                if not prepared or prepared['content_hash']!=proposal_config['preparation_hash']:raise HTTPException(409,'绑定的解析版本不匹配')
-                records=json.loads(prepared['body'])['records']
-            if body.mode == 'snapshot' and user['role'] != 'owner':
-                raise HTTPException(403, '整表替换由老板确认提交')
-            if len(set(body.business_key_fields)) != len(body.business_key_fields):
-                raise HTTPException(422, '业务键字段不能重复')
-            exclusions = set(body.excluded_rows)
-            if not exclusions.issubset({r['source_row'] for r in records}):
-                raise HTTPException(422, '排除行不在数据范围内')
-            digest = hashlib.sha256(json.dumps([body.proposal_id, body.content_hash, sorted(exclusions)]).encode()).hexdigest()
-            if body.business_key_fields or body.dataset != 'default' or body.mode != 'append':
-                digest = hashlib.sha256(json.dumps([digest, sorted(body.business_key_fields), body.dataset, body.mode]).encode()).hexdigest()
-            existing = db.execute('SELECT * FROM committed_batches WHERE batch_id=?', (id_,)).fetchone()
-            if existing:
-                if existing['commit_hash'] != digest:
-                    raise HTTPException(409, '该批次已入库，暂不支持覆盖；请走后续更正流程')
-                return {'status': 'committed', 'duplicate': True, 'row_count': len(json.loads(existing['records']))}
-            proposal_config = json.loads(proposal['body'])
-            mapping = proposal_config['mappings']
-            multiplier = Decimal(10000) if proposal_config.get('amount_unit') == '万元' else Decimal(1)
-            normalized = []
-            errors = []
-            previous_rows = active_batches(db, user['tenant_id'], body.dataset)
-            revision = summarize(previous_rows)['data_revision']
-            if body.expected_revision and body.expected_revision != revision:
-                raise HTTPException(409, '已有数据发生变化，请重新预览入库影响')
-            existing_keys = {}
-            if body.business_key_fields and body.mode == 'append':
-                for previous in previous_rows:
-                    for old in json.loads(previous['records']):
-                        old_values = canonical_values(old['values'])
-                        key = tuple(old_values.get(field) for field in body.business_key_fields)
-                        if all(value not in (None, '') for value in key):
-                            existing_keys[key] = old_values
-            seen_keys = {}
-            skipped_duplicates = 0
-            for row in records:
-                if row['source_row'] in exclusions:
+            return commit_batch(db,id_,body,user)
+
+    def commit_batch(db,id_,body,user,publishing=False):
+        batch(db, id_, user)
+        proposal = db.execute('SELECT * FROM mapping_proposals WHERE id=? AND tenant_id=? AND batch_id=?',
+                              (body.proposal_id, user['tenant_id'], id_)).fetchone()
+        if not proposal or proposal['status'] != 'approved':
+            raise HTTPException(422, '请先由老板确认当前批次的字段映射')
+        if proposal['content_hash'] != body.content_hash:
+            raise HTTPException(409, '字段版本已变化')
+        payload = db.execute('SELECT * FROM batch_payloads WHERE batch_id=? AND tenant_id=?',
+                             (id_, user['tenant_id'])).fetchone()
+        if not payload:
+            raise HTTPException(422, '旧预览没有全量数据，请重新上传原文件')
+        records = json.loads(payload['records'])
+        proposal_config=json.loads(proposal['body'])
+        if proposal_config.get('preparation_id'):
+            prepared=db.execute("SELECT body,content_hash FROM document_reviews WHERE id=? AND batch_id=? AND tenant_id=? AND status='approved'",(proposal_config['preparation_id'],id_,user['tenant_id'])).fetchone()
+            if not prepared or prepared['content_hash']!=proposal_config['preparation_hash']:raise HTTPException(409,'绑定的解析版本不匹配')
+            records=json.loads(prepared['body'])['records']
+        if body.mode == 'snapshot' and user['role'] != 'owner':
+            raise HTTPException(403, '整表替换由老板确认提交')
+        if len(set(body.business_key_fields)) != len(body.business_key_fields):
+            raise HTTPException(422, '业务键字段不能重复')
+        exclusions = set(body.excluded_rows)
+        if not exclusions.issubset({r['source_row'] for r in records}):
+            raise HTTPException(422, '排除行不在数据范围内')
+        digest = hashlib.sha256(json.dumps([body.proposal_id, body.content_hash, sorted(exclusions)]).encode()).hexdigest()
+        if body.business_key_fields or body.dataset != 'default' or body.mode != 'append':
+            digest = hashlib.sha256(json.dumps([digest, sorted(body.business_key_fields), body.dataset, body.mode]).encode()).hexdigest()
+        existing = db.execute('SELECT * FROM committed_batches WHERE batch_id=?', (id_,)).fetchone()
+        if existing:
+            if existing['commit_hash'] != digest:
+                raise HTTPException(409, '该批次已入库，暂不支持覆盖；请走后续更正流程')
+            return {'status': 'committed', 'duplicate': True, 'row_count': len(json.loads(existing['records']))}
+        proposal_config = json.loads(proposal['body'])
+        mapping = proposal_config['mappings']
+        multiplier = Decimal(10000) if proposal_config.get('amount_unit') == '万元' else Decimal(1)
+        normalized = []
+        errors = []
+        previous_rows = active_batches(db, user['tenant_id'], body.dataset)
+        revision = summarize(previous_rows)['data_revision']
+        if body.expected_revision and body.expected_revision != revision:
+            raise HTTPException(409, '已有数据发生变化，请重新预览入库影响')
+        existing_keys = {}
+        if body.business_key_fields and body.mode == 'append':
+            for previous in previous_rows:
+                for old in json.loads(previous['records']):
+                    old_values = canonical_values(old['values'])
+                    key = tuple(old_values.get(field) for field in body.business_key_fields)
+                    if all(value not in (None, '') for value in key):
+                        existing_keys[key] = old_values
+        seen_keys = {}
+        skipped_duplicates = 0
+        for row in records:
+            if row['source_row'] in exclusions:
+                continue
+            values = {}
+            for m in mapping:
+                if not m['target']:
                     continue
-                values = {}
-                for m in mapping:
-                    if not m['target']:
-                        continue
-                    raw = str(row['values'][m['column'] - 1]).strip() if m['column'] <= len(row['values']) else ''
-                    value = raw or None
-                    if m['target'] in ('order_amount', 'received_amount') and raw:
+                raw = str(row['values'][m['column'] - 1]).strip() if m['column'] <= len(row['values']) else ''
+                value = raw or None
+                if m['target'] in ('order_amount', 'received_amount','purchase_amount','purchase_price') and raw:
+                    try:
+                        number = Decimal(raw)
+                        if not number.is_finite() or number.as_tuple().exponent < -2 or number.adjusted() > 14:
+                            raise InvalidOperation
+                        value = format(number * multiplier, '.2f')
+                    except InvalidOperation:
+                        errors.append({'row': row['source_row'], 'column': m['column'], 'reason': '金额必须为最多两位小数的有限数字'})
+                values[m['target']] = value
+                if m['target'] in QUANTITIES or m['target'] == 'loss_rate':
+                    if value:
                         try:
-                            number = Decimal(raw)
-                            if not number.is_finite() or number.as_tuple().exponent < -2 or number.adjusted() > 14:
+                            number = Decimal(value.rstrip('%'))
+                            if value.endswith('%'):
+                                number /= 100
+                            if not number.is_finite() or number < 0 or number.adjusted() > 14:
                                 raise InvalidOperation
-                            value = format(number * multiplier, '.2f')
+                            if m['target'] == 'loss_rate' and number > 1:
+                                raise InvalidOperation
+                            values[m['target']] = format(number, 'f')
                         except InvalidOperation:
-                            errors.append({'row': row['source_row'], 'column': m['column'], 'reason': '金额必须为最多两位小数的有限数字'})
-                    values[m['target']] = value
-                    if m['target'] in QUANTITIES or m['target'] == 'loss_rate':
-                        if value:
-                            try:
-                                number = Decimal(value.rstrip('%'))
-                                if value.endswith('%'):
-                                    number /= 100
-                                if not number.is_finite() or number < 0 or number.adjusted() > 14:
-                                    raise InvalidOperation
-                                if m['target'] == 'loss_rate' and number > 1:
-                                    raise InvalidOperation
-                                values[m['target']] = format(number, 'f')
-                            except InvalidOperation:
-                                errors.append({'row': row['source_row'], 'reason': '数量需为非负数，损耗率需为0至1小数或带%格式'})
-                    if m['target'] == 'business_date' and value:
-                        parsed = business_date(value)
-                        if parsed is None:
-                            errors.append({'row': row['source_row'], 'reason': '业务日期无效'})
-                        else:
-                            values[m['target']] = parsed.isoformat()
-                if body.business_key_fields:
-                    key = tuple(values.get(field) for field in body.business_key_fields)
-                    if any(value in (None, '') for value in key):
-                        errors.append({'row': row['source_row'], 'reason': '业务键字段不能为空'})
+                            errors.append({'row': row['source_row'], 'reason': '数量需为非负数，损耗率需为0至1小数或带%格式'})
+                if m['target'] == 'business_date' and value:
+                    parsed = business_date(value)
+                    if parsed is None:
+                        errors.append({'row': row['source_row'], 'reason': '业务日期无效'})
+                    else:
+                        values[m['target']] = parsed.isoformat()
+            if body.business_key_fields:
+                key = tuple(values.get(field) for field in body.business_key_fields)
+                if any(value in (None, '') for value in key):
+                    errors.append({'row': row['source_row'], 'reason': '业务键字段不能为空'})
+                    continue
+                if key in existing_keys or key in seen_keys:
+                    old_values = existing_keys.get(key, seen_keys.get(key))
+                    if old_values != values:
+                        errors.append({'row': row['source_row'], 'reason': '相同业务键的记录内容冲突，请核对或由老板整表替换'})
                         continue
-                    if key in existing_keys or key in seen_keys:
-                        old_values = existing_keys.get(key, seen_keys.get(key))
-                        if old_values != values:
-                            errors.append({'row': row['source_row'], 'reason': '相同业务键的记录内容冲突，请核对或由老板整表替换'})
-                            continue
-                        skipped_duplicates += 1
-                        continue
-                    seen_keys[key] = values
-                normalized.append({'source_row': row['source_row'], 'values': values})
-            if errors:
-                raise HTTPException(422, {'message': '存在无效字段或业务键冲突，未入库', 'errors': errors[:30]})
-            if not normalized and not skipped_duplicates:
-                raise HTTPException(422, '没有可入库记录')
-            if body.dry_run:
-                return {'status': 'preview', 'row_count': len(normalized), 'skipped_duplicates': skipped_duplicates,
-                        'replaced_batches': len(previous_rows) if body.mode == 'snapshot' else 0,
-                        'expected_revision': revision, 'mode': body.mode, 'dataset': body.dataset}
-            now = datetime.now(timezone.utc).isoformat()
-            db.execute('INSERT INTO committed_batches VALUES(?,?,?,?,?,?,?,?)',
-                       (id_, user['tenant_id'], body.proposal_id, digest, json.dumps(normalized, ensure_ascii=False),
-                        json.dumps(sorted(exclusions)), user['id'], now))
-            if body.mode == 'snapshot':
-                for previous in previous_rows:
-                    db.execute('INSERT INTO batch_policies VALUES(?,?,?,?,?,?) ON CONFLICT(batch_id) DO UPDATE SET active=0',
-                               (previous['batch_id'], user['tenant_id'], body.dataset, 'append', 0, '{}'))
-            db.execute('INSERT INTO batch_policies VALUES(?,?,?,?,?,?)',
-                       (id_, user['tenant_id'], body.dataset, body.mode, 1, json.dumps(body.model_dump())))
-            db.execute('INSERT INTO audit_logs VALUES(?,?,?,?,?,?)',
-                       (secrets.token_hex(16), user['tenant_id'], user['id'], 'import.commit', id_, now))
+                    skipped_duplicates += 1
+                    continue
+                seen_keys[key] = values
+            normalized.append({'source_row': row['source_row'], 'values': values})
+        if errors:
+            raise HTTPException(422, {'message': '存在无效字段或业务键冲突，未入库', 'errors': errors[:30]})
+        if not normalized and not skipped_duplicates:
+            raise HTTPException(422, '没有可入库记录')
+        if publishing:
+            metrics={'order_amount','received_amount','purchase_amount','loss_rate',*QUANTITIES}
+            if not any(any(r['values'].get(k) not in (None,'') for k in metrics) for r in normalized):
+                raise HTTPException(422,'没有有效的数量或金额，未入库，请检查映射')
+            from app.documents import footer_kind
+            if not proposal_config.get('preparation_id') and any(footer_kind(r['values']) in ('subtotal','payable','freight') for r in records):
+                raise HTTPException(422,'检测到合计或运费行，请先排除非明细行后再提交')
+        if body.dry_run:
+            return {'status': 'preview', 'row_count': len(normalized), 'skipped_duplicates': skipped_duplicates,
+                    'replaced_batches': len(previous_rows) if body.mode == 'snapshot' else 0,
+                    'expected_revision': revision, 'mode': body.mode, 'dataset': body.dataset}
+        now = datetime.now(timezone.utc).isoformat()
+        db.execute('INSERT INTO committed_batches VALUES(?,?,?,?,?,?,?,?)',
+                   (id_, user['tenant_id'], body.proposal_id, digest, json.dumps(normalized, ensure_ascii=False),
+                    json.dumps(sorted(exclusions)), user['id'], now))
+        if body.mode == 'snapshot':
+            for previous in previous_rows:
+                db.execute('INSERT INTO batch_policies VALUES(?,?,?,?,?,?) ON CONFLICT(batch_id) DO UPDATE SET active=0',
+                           (previous['batch_id'], user['tenant_id'], body.dataset, 'append', 0, '{}'))
+        db.execute('INSERT INTO batch_policies VALUES(?,?,?,?,?,?)',
+                   (id_, user['tenant_id'], body.dataset, body.mode, 1, json.dumps(body.model_dump())))
+        db.execute('INSERT INTO audit_logs VALUES(?,?,?,?,?,?)',
+                   (secrets.token_hex(16), user['tenant_id'], user['id'], 'import.commit', id_, now))
         return {'status': 'committed', 'duplicate': False, 'row_count': len(normalized), 'skipped_duplicates': skipped_duplicates,
                 'business_key_fields': body.business_key_fields}
 
     @api.get('/api/v1/dashboard/summary')
-    def dashboard_summary(user=Depends(member), start: str | None = None, end: str | None = None, dataset: str = 'default', material: str | None = None, profile: Literal['all', 'auto', 'sales', 'production'] = 'all'):
+    def dashboard_summary(user=Depends(member), start: str | None = None, end: str | None = None, dataset: str = 'default', material: str | None = None, profile: Literal['all', 'auto', 'sales', 'production','purchase'] = 'all'):
         if user['role'] != 'owner':
             raise HTTPException(403, '仅老板可查看经营汇总')
         with connect(root) as db:

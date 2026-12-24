@@ -125,14 +125,18 @@ def dashboard_facts(rows, start=None, end=None, material=None, profile='auto'):
     sales_keys = {'order_amount', 'received_amount'}
     decoded = [(dict(batch), json.loads(batch['records'])) for batch in rows]
     def matches(record, kind):
+        if 'purchase_amount' in record['values']:
+            return kind=='purchase'
+        if kind=='purchase':
+            return False
         keys = production_keys if kind == 'production' else sales_keys
         return bool(keys.intersection(record['values']))
-    available = [kind for kind in ('sales', 'production')
+    available = [kind for kind in ('sales', 'production','purchase')
                  if any(matches(record, kind) for _, records in decoded for record in records)]
     selected = profile
     if selected == 'auto':
         selected = next((kind for _, records in reversed(decoded)
-                         for kind in ('production', 'sales')
+                         for kind in ('purchase','production', 'sales')
                          if any(matches(record, kind) for record in records)), 'sales')
     scoped = []
     for batch, records in decoded:
@@ -141,6 +145,9 @@ def dashboard_facts(rows, start=None, end=None, material=None, profile='auto'):
             batch['records'] = json.dumps(selected_records)
             scoped.append(batch)
     result = summarize(scoped, start, end, material if selected == 'production' else None)
+    if selected=='purchase':
+        from app.purchases import purchase_summary
+        result['purchase']=purchase_summary(scoped,start,end)
     result.update(profile=selected, available_profiles=available)
     return result
 

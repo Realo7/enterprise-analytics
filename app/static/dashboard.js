@@ -7,6 +7,7 @@ function element(tag, text, className) {
 const datasetInput = document.createElement('input'); datasetInput.value='default'; datasetInput.maxLength=60;
 const profileSelect=document.createElement('select');
 for(const [value,label] of [['auto','自动（按最近入库业务）'],['sales','销售经营'],['production','生产经营']])profileSelect.append(new Option(label,value));
+profileSelect.append(new Option('仓储采购','purchase'));
 const profileLabel=element('label','业务视图');profileLabel.append(profileSelect);
 const datasetLabel=element('label','数据集'); datasetLabel.append(datasetInput);
 const materialSelect=document.createElement('select'); materialSelect.append(new Option('全部物料',''));
@@ -112,6 +113,21 @@ async function refreshDashboard() {
     for(const name of data.production.material_options)materialSelect.append(new Option(name,name));materialSelect.value=selected;
     document.body.classList.add('screenMode');view('dashboardPanel');
     const content=$('dashboardPanel').querySelector('.empty');content.className='empty screenContent';chartObserver.disconnect();content.replaceChildren();
+    if(data.profile==='purchase'){
+      layoutButton.hidden=materialLabel.hidden=true;
+      $('dashboardPanel').querySelector('h2').textContent='仓储采购经营大屏';
+      const p=data.purchase;
+      content.append(element('p','明细金额不含运费及合计行，数量按计量单位区分。','screenTimestamp'));
+      const cards=element('div',undefined,'screenMetrics');
+      for(const [label,value] of [['采购金额（元）',p.total],['进货明细',p.count],['商品种类',p.materials.filter(x=>x.name!=='未填商品').length],['供应商数',p.suppliers.filter(x=>x.name!=='未填供应商').length],['计量单位数',p.units]]){
+        const card=element('div',undefined,'screenMetric');card.append(element('small',label),element('b',String(value)));cards.append(card);
+      }
+      const grid=element('div',undefined,'screenGrid');content.append(cards,grid);
+      lineChart(chartCanvas(grid,'每日采购金额（元）'),p.dates.filter(x=>x.name!=='未填日期'),'amount','#37d8ef');
+      barChart(chartCanvas(grid,'商品采购金额 TOP7'),p.materials,'amount','#4c9cff');
+      barChart(chartCanvas(grid,'供应商采购金额 TOP7'),p.suppliers,'amount','#f5b657');
+      return;
+    }
     const prod=data.production; const isProduction=data.profile==='production';
     materialLabel.hidden=!isProduction;
     const layout=await request(`/dashboard/layout?${new URLSearchParams({dataset:datasetInput.value || 'default',profile:isProduction?'production':'sales'})}`);

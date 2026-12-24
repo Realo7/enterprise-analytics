@@ -5,6 +5,7 @@ let currentImport = null;
 let currentPreparation = null;
 let currentUser = null;
 const fieldLabels = { business_id: '订单/业务编号', employee_name: '员工姓名', business_date: '业务日期', order_amount: '成交金额', received_amount: '实收金额', manufacturer:'生产厂家', material_name:'物料名称', specification:'规格型号', department:'生产部门', inbound_quantity:'入库数量', outbound_quantity:'出库数量', loss_quantity:'损耗数量', loss_rate:'损耗率（小数或%）' };
+Object.assign(fieldLabels,{purchase_amount:'采购金额',purchase_price:'采购单价',supplier:'供应商',warehouse:'仓库',location:'库位',unit:'计量单位'});
 async function request(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -54,12 +55,13 @@ function render(data) {
     for (const [value, text] of [['', '不使用'], ...Object.entries(fieldLabels)]) {
       const option = document.createElement('option'); option.value = value; option.textContent = text; select.append(option);
     }
-    select.value = f.target || ''; td.append(select); tr.append(td); return tr;
+    select.value = f.target || ''; td.append(select); tr.append(td,document.createElement('td')); return tr;
   }));
   const table = document.createElement('table');
   table.append(tableRow(['原始行号', ...p.fields.map(f => f.source_name)]));
   p.sample_rows.forEach(r => table.append(tableRow([r.source_row, ...r.values])));
   $('samples').replaceChildren(table);
+  startMapping(data);
 }
 function applyUser(me) {
     currentUser = me; $('identity').textContent = `${me.username} · ${me.role === 'owner' ? '老板' : '员工'}`;
@@ -93,9 +95,31 @@ $('preview').onclick = async () => {
   if ($('sheet').value.trim()) params.set('sheet', $('sheet').value.trim());
   if ($('header').value) params.set('header_row', $('header').value);
   $('preview').disabled = true; message('正在识别，请稍候…');
-  try { render(await request(`/imports/preview?${params}`, { method: 'POST', body: form })); message('预览已完成，请核对字段和原始数据'); }
-  catch (e) { $('resultPanel').hidden = true; message(e.message); }
-  finally { $('preview').disabled = false; }
+  const session=token,file=selectedFile,version=mappingVersion;
+  $('resultPanel').hidden=true;
+  try {
+    const result=await request(`/imports/preview?${params}`,{method:'POST',body:form});
+    if(session!==token||file!==selectedFile||$('uploadPanel').hidden||version!==mappingVersion)return;
+    if(result.preview.document_candidate){
+      const doc=await request('/imports/'+result.id+'/document-reviews',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+      if(session!==token||file!==selectedFile||$('uploadPanel').hidden||version!==mappingVersion)return;
+      if(doc.body.quality.blocking.length){
+        render({...result,filename:file.name});
+        mappingStatus.textContent='明细校验失败，请核对原表或由老板处理单据。';
+        return;
+      }
+      result.preparation_id=doc.id;
+      Object.assign(result.preview,{fields:doc.body.fields,sample_rows:doc.body.sample_rows.slice(0,20),
+        row_count:doc.body.row_count,warnings:['已自动提取单据明细，审批时一并确认范围。',...doc.body.quality.warnings]});
+    }
+    render({...result,filename:file.name});
+    message('预览完成，请核对字段与原始数据。');
+    if(!aiButton.disabled){
+      $('resultPanel').scrollIntoView({block:'start'});
+      await suggestMapping();
+    }
+  } catch(e){if(session===token)message(e.message);}
+  finally{$('preview').disabled=false;}
 };
 function view(name) { ['uploadPanel', 'historyPanel', 'dashboardPanel', 'reportPanel', 'industryPanel', 'modelSettingsPanel', 'documentPanel','dailyPanel'].forEach(id => { if ($(id)) $(id).hidden = id !== name; }); $('resultPanel').hidden = true; }
 $('navUpload').onclick = () => view('uploadPanel');
@@ -107,7 +131,13 @@ $('navHistory').onclick = async () => {
     if (!data.items.length) $('history').textContent = '暂无预览记录';
     for (const item of data.items) {
       const button = document.createElement('button'); button.textContent = `${item.filename} · ${new Date(item.created_at).toLocaleString()}`;
-      button.onclick = async () => { try { render(await request(`/imports/${item.id}`)); } catch (e) { message(e.message); } };
+      button.onclick = async () => {
+        const session=token,version=++mappingVersion;
+        try {
+          const detail=await request(`/imports/${item.id}`);
+          if(session===token&&version===mappingVersion&&!$('historyPanel').hidden)render(detail);
+        } catch(e){if(session===token)message(e.message);}
+      };
       const p = document.createElement('p'); p.append(button); $('history').append(p);
     }
   } catch (e) { message(e.message); }

@@ -14,3 +14,9 @@ body:has(#dailyPanel:not([hidden])) .intro{display:none}
 .dailyDrop{flex:1;border:1px dashed #71a8aa;border-radius:8px;text-align:center;padding:12px;color:#316668;font-size:13px}
 #dailyPanel progress{display:block;width:85px;height:7px;accent-color:#188c86;margin-top:5px}
 @media(max-width:800px){#dailyPanel form label{flex-basis:135px}#dailyPanel .dailyBar{align-items:center}#dailyPanel h2{width:100%}nav button{font-size:13px;padding:8px}}
+.mappingControls{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;margin:18px 0}
+.mappingControls textarea{width:100%;margin:0;box-sizing:border-box}
+.mappingStatus,.mappingActions{grid-column:1/-1;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.mappingStatus{background:#edf7f5;color:#145d61;border-radius:8px;padding:12px;margin:0}
+#mappingReviews article{border-top:1px solid #d9e5eb;padding:8px 0 18px}
+#mappingReviews h3{overflow-wrap:anywhere}

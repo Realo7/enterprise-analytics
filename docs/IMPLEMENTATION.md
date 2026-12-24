@@ -127,3 +127,14 @@ The dashboard supports automatic, sales and production views. Automatic view fol
 ## 0.9.0 Team daily reporting
 
 See [trial guide](V0.9-quickstart.md). Additive daily_* tables track dated roles, revisions, releases and explicit owner views. Existing owner/employee authorization remains in effect for legacy APIs. Team releases are immutable snapshots, guarded by a revision and fingerprint inside a write transaction. Local reload now uses scripts.dev_server with graceful worker exit code 75 and relaunch by scripts.run_local instead of socket handoff. Full Python suite passed (97 tests). Local Chromium exercised employee submit, drag-to-release, and owner official totals after a worker reload. Multi-device access and enterprise messaging were not tested or enabled.
+
+
+## Employee and group leader mapping approval
+
+Team daily reports now link to standard import for non-template spreadsheets. New uploads prompt non-owners to review header names before calling DeepSeek. Manual mapping remains available. Pending proposals are deduplicated per author and batch. Owners see pending requests first, with filenames and account names. Approval does not commit data or submit a daily report. Verified via 98 Python tests and a Chromium exercise using a stubbed model and isolated database.
+
+## 字段审批与经营大屏一键发布
+
+选好文件后点击 DeepSeek 建议字段，自动预览、提取单据明细并仅发送表头及列号。可修改自动填入的标准字段，点击一次提交。老板在字段审批中选择审批通过并生成大屏，前端传 publish=true，后台在同一事务内确认单据、模板、映射与追加入库。失败回滚，可退回重填。兼容旧 API 仅审批的调用。原先缺少指标的已批记录需重提，未自动修改历史数据。
+
+仓储采购视图按采购明细金额统计，排除底部合计与运费，按商品及供应商分组。默认追加至 default 数据集。99 项 Python 测试通过。隔离数据库浏览器测试用真实进货单副本与模拟模型结果核对了 12 条、9495 元，未向模型服务发送原表。团队日报仍独立统计。

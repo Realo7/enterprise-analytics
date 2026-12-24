@@ -172,6 +172,15 @@
     title.textContent=admin?'组织管理':({owner:'日报大屏',leader:'组长工作台',employee:'我的日报'})[data.rank];
     if(data.rank==='leader')$('identity').textContent=currentUser.username+' · 组长';
     if(admin){org();return;}
+    if(data.rank!=='owner'){
+      const upload=button('上传表格并申请字段审批',()=>{
+        if(!canLeave())return;
+        dirty=false;
+        $('navUpload').click();
+        $('dropzone').scrollIntoView({block:'center'});
+      });
+      area.append(upload,el('p','非标准表格可申请老板确认字段。下方日报按原流程提交。','muted'));
+    }
     if(!data.groups.length){area.append(el('p',data.rank==='owner'?'请先在组织管理中创建小组并分配成员。':'当日尚未分组，请联系老板分配日报小组。'));return;}
     if(data.rank==='employee'){entry(data.groups[0]);return;}
     const filters=el('div',undefined,'dailyBar');area.append(filters);
