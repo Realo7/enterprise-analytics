@@ -1,0 +1,16 @@
+aside{overflow-y:auto}aside footer{position:static;margin-top:30px}nav{margin-top:22px;flex-wrap:wrap}nav button{margin:3px 0;padding:10px}#navDaily{background:#20535e;border-left:3px solid #61d9c6;color:white}
+body:has(#dailyPanel:not([hidden])) .intro{display:none}
+#dailyPanel{padding:clamp(14px,2vw,30px)}#dailyPanel h2{margin:0 auto 0 0}#dailyPanel h3{margin:18px 0 10px}
+.dailyBar,#dailyPanel form,.dailyDays{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:14px 0}
+#dailyPanel input,#dailyPanel select{margin:5px 0 0;padding:10px 12px;width:auto;min-height:40px;font-size:14px;border:1px solid #cbd7df;border-radius:7px;background:white;color:#183949}
+#dailyPanel form label{flex:1 1 170px}#dailyPanel form input:not([type=checkbox]),#dailyPanel form select{width:100%}
+#dailyPanel .dailyDays label{flex:none}#dailyPanel input[type=checkbox]{min-height:16px}
+.dailyCards{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:10px}
+.dailyCards>div{padding:15px;background:#15374c;color:#c2e0e9;border-radius:10px;overflow-wrap:anywhere}
+.dailyCards b{display:block;color:#fff;font-size:23px;margin-top:8px;font-variant-numeric:tabular-nums}
+#dailyPanel article{border-top:1px solid #dae5ed;margin-top:22px}#dailyPanel article .dailyCards>div{background:#eef6f6;color:#496773}#dailyPanel article b{color:#136569;font-size:19px}
+#dailyPanel table{margin-top:14px}#dailyPanel td button{padding:4px 9px;font-size:12px}
+.dailyMissing{background:#fff7e9;color:#90531c}.dailyFeedback{color:#a45018;position:sticky;top:0;background:white;z-index:2}.dailyProgress{padding:12px;background:#e8f6f1;color:#12564d;border-radius:8px}
+.dailyDrop{flex:1;border:1px dashed #71a8aa;border-radius:8px;text-align:center;padding:12px;color:#316668;font-size:13px}
+#dailyPanel progress{display:block;width:85px;height:7px;accent-color:#188c86;margin-top:5px}
+@media(max-width:800px){#dailyPanel form label{flex-basis:135px}#dailyPanel .dailyBar{align-items:center}#dailyPanel h2{width:100%}nav button{font-size:13px;padding:8px}}

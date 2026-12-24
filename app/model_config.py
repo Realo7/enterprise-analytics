@@ -73,6 +73,8 @@ def install_model_config(api,root,member):
     from fastapi.responses import JSONResponse
     @api.exception_handler(RequestValidationError)
     async def redact_settings_errors(request,exc):
+        if request.url.path == '/api/v1/daily/members':
+            return JSONResponse(status_code=422,content={'detail':'请核对账号、组别、职责及生效日期'})
         if request.url.path.startswith('/api/v1/settings/deepseek'):
             return JSONResponse(status_code=422,content={'detail':[{'loc':[part if part in ('body','api_key','model') or isinstance(part,int) else 'unknown_field' for part in error['loc']],
                                                                   'msg':error['msg'],'type':error['type']} for error in exc.errors()]})

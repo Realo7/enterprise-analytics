@@ -97,7 +97,7 @@ $('preview').onclick = async () => {
   catch (e) { $('resultPanel').hidden = true; message(e.message); }
   finally { $('preview').disabled = false; }
 };
-function view(name) { ['uploadPanel', 'historyPanel', 'dashboardPanel', 'reportPanel', 'industryPanel', 'modelSettingsPanel', 'documentPanel'].forEach(id => { if ($(id)) $(id).hidden = id !== name; }); $('resultPanel').hidden = true; }
+function view(name) { ['uploadPanel', 'historyPanel', 'dashboardPanel', 'reportPanel', 'industryPanel', 'modelSettingsPanel', 'documentPanel','dailyPanel'].forEach(id => { if ($(id)) $(id).hidden = id !== name; }); $('resultPanel').hidden = true; }
 $('navUpload').onclick = () => view('uploadPanel');
 $('navHistory').onclick = async () => {
   view('historyPanel');

@@ -123,3 +123,7 @@ The dashboard supports automatic, sales and production views. Automatic view fol
 启动器默认添加 uvicorn --reload，限定监听 app/scripts 的 Python 文件，并通过 ANALYTICS_DEV_RELOAD=1 启用开发模式。前端每两秒检查源码指纹，等待后端加载新版本后刷新；编辑中的表单和已选文件会先询问，避免自动丢失。开发模式会话以 SHA-256 令牌哈希持久化，继续执行到期、退出撤销及用户启用状态校验；浏览器仅在 sessionStorage 中保存当前标签页令牌，不保存密码。大屏自动刷新恢复数据集、业务视图及日期。普通启动保留内存会话行为且无开发状态接口。关闭启动器时同步停止重载进程组。
 
 验证：Python 回归（受限网络环境跳过 HTTP 测试），前端 Node 回归覆盖等待后端、静态刷新、未保存编辑取消和登录恢复/退出。实际浏览器与服务进程重载验收受当前环境套接字权限限制，需用户首次重启后启用。
+
+## 0.9.0 Team daily reporting
+
+See [trial guide](V0.9-quickstart.md). Additive daily_* tables track dated roles, revisions, releases and explicit owner views. Existing owner/employee authorization remains in effect for legacy APIs. Team releases are immutable snapshots, guarded by a revision and fingerprint inside a write transaction. Local reload now uses scripts.dev_server with graceful worker exit code 75 and relaunch by scripts.run_local instead of socket handoff. Full Python suite passed (97 tests). Local Chromium exercised employee submit, drag-to-release, and owner official totals after a worker reload. Multi-device access and enterprise messaging were not tested or enabled.

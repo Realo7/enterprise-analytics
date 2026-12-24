@@ -59,10 +59,12 @@ def choose_port(expected, probe=read_health, available=port_available):
 
 
 def server_command(port):
-    return [sys.executable, '-m', 'uvicorn', 'app.main:app',
-            '--host', '127.0.0.1', '--port', str(port), '--reload',
-            '--reload-dir', str(ROOT / 'app'), '--reload-dir', str(ROOT / 'scripts'),
-            '--reload-include', '*.py']
+    return [sys.executable, '-m', 'scripts.dev_server', str(port)]
+
+
+def launch(port):
+    return subprocess.Popen(server_command(port), cwd=ROOT,
+                            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0)
 
 
 def stop_server(process):
@@ -102,9 +104,7 @@ def main():
     if not reuse:
         print('正在启动本地服务，请稍候……', flush=True)
         # Child inherits this console; keeping the window open keeps service logs visible.
-        child_env = {**os.environ, 'ANALYTICS_DEV_RELOAD': '1'}
-        process = subprocess.Popen(server_command(port), cwd=ROOT, env=child_env,
-                                   creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0)
+        process = launch(port)
         for _ in range(30):
             if process.poll() is not None:
                 print('服务启动失败，请查看上方错误。')
@@ -129,7 +129,9 @@ def main():
     print('热更新已启用：后端代码自动重载，前端文件修改后页面自动刷新。', flush=True)
     if process:
         try:
-            process.wait()
+            while process.wait() == 75:
+                print('后端已更新，正在重新加载…', flush=True)
+                process = launch(port)
         except KeyboardInterrupt:
             stop_server(process)
     return 0

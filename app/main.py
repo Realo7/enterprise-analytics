@@ -161,6 +161,8 @@ def create_app(data_root: Path | None = None):
     from app.model_config import install_model_config
     install_model_config(api, root, member)
     install_workflow(api, root, member)
+    from app.daily import install_daily
+    install_daily(api, root, member)
     from app.documents import install_documents
     install_documents(api, root, member)
     from app.reports import install_reports
