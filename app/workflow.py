@@ -54,6 +54,12 @@ class AIConsent(BaseModel):
     preparation_id: str | None = None
 
 
+class TemplateImport(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    amount_unit: Literal['元', '万元']
+    preparation_id: str | None = None
+
+
 class Commit(BaseModel):
     proposal_id: str
     content_hash: str
@@ -248,6 +254,19 @@ def install_workflow(api, root, member):
             return {'items': [{**dict(r), 'body': json.loads(r['body'])} for r in db.execute(
                 'SELECT * FROM field_templates WHERE tenant_id=? ORDER BY created_at DESC', (user['tenant_id'],))]}
 
+    @api.post('/api/v1/imports/{id_}/apply-template')
+    def apply_template(id_: str, body: TemplateImport, user=Depends(member)):
+        from app.template_import import prepare_reuse
+        with connect(root) as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = batch(db, id_, user)
+            result = prepare_reuse(db, row, body, user)
+            if result['status'] != 'matched':
+                return result
+            commit = Commit(proposal_id=result['proposal_id'], content_hash=result['content_hash'])
+            saved = commit_batch(db, id_, commit, user, True)
+            return {**saved, 'dataset': 'default', 'reused_template': True}
+
     @api.post('/api/v1/imports/{id_}/commit')
     def commit(id_: str, body: Commit, user=Depends(member)):
         with connect(root) as db:
@@ -386,6 +405,17 @@ def install_workflow(api, root, member):
         return {'status': 'committed', 'duplicate': False, 'row_count': len(normalized), 'skipped_duplicates': skipped_duplicates,
                 'business_key_fields': body.business_key_fields}
 
+    @api.get('/api/v1/dashboard/latest')
+    def latest_batch(dataset: str = 'default', user=Depends(member)):
+        if user['role'] != 'owner':
+            raise HTTPException(403, '仅老板可查看经营汇总')
+        with connect(root) as db:
+            latest = db.execute("""SELECT c.batch_id FROM committed_batches c
+                LEFT JOIN batch_policies p ON p.batch_id=c.batch_id AND p.tenant_id=c.tenant_id
+                WHERE c.tenant_id=? AND COALESCE(p.active,1)=1 AND COALESCE(p.dataset,'default')=?
+                ORDER BY c.created_at DESC,c.batch_id DESC LIMIT 1""", (user['tenant_id'], dataset)).fetchone()
+            return {'latest': latest[0] if latest else None}
+
     @api.get('/api/v1/dashboard/summary')
     def dashboard_summary(user=Depends(member), start: str | None = None, end: str | None = None, dataset: str = 'default', material: str | None = None, profile: Literal['all', 'auto', 'sales', 'production','purchase','generic'] = 'all'):
         if user['role'] != 'owner':
@@ -394,5 +424,7 @@ def install_workflow(api, root, member):
             rows = active_batches(db, user['tenant_id'], dataset)
             if profile != 'all':
                 from app.analytics import dashboard_facts
-                return dashboard_facts(rows, start, end, material, profile)
+                result = dashboard_facts(rows, start, end, material, profile)
+                result['latest'] = rows[-1]['batch_id'] if rows else None
+                return result
             return summarize(rows, start, end, material=material)

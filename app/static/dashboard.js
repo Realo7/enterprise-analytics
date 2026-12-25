@@ -156,6 +156,20 @@ function renderOtherBusinesses(content,data){
   }
   if(data.generic_summary?.metrics.records)renderGeneric(content,data.generic_summary,'基础统计 · 其他已入库表格');
 }
+let latestDashboardBatch;
+let pollingDashboard=false;
+setInterval(async()=>{
+  if(pollingDashboard || document.hidden || $('dashboardPanel').hidden || currentUser?.role!=='owner'
+      || latestDashboardBatch===undefined || datasetInput.value.startsWith('ai-')
+      || $('dashboardPanel').querySelector('.empty input'))return;
+  const session=token,dataset=datasetInput.value||'default';
+  pollingDashboard=true;
+  try{
+    const r=await request('/dashboard/latest?'+new URLSearchParams({dataset}));
+    if(session===token && dataset===(datasetInput.value||'default') && !$('dashboardPanel').hidden
+        && !$('dashboardPanel').querySelector('.empty input') && r.latest!==latestDashboardBatch)await refreshDashboard();
+  }catch{}finally{pollingDashboard=false;}
+},15000);
 async function refreshDashboard() {
   const ownerId=currentUser?.id;
   try {
@@ -172,6 +186,7 @@ async function refreshDashboard() {
     layoutButton.hidden=false;materialLabel.hidden=false;
     const data=await request(`/dashboard/summary?${query}`);
     if(!token || ownerId!==currentUser?.id)return;
+    latestDashboardBatch=data.latest;
     const selected=materialSelect.value;materialSelect.replaceChildren(new Option('全部物料',''));
     for(const name of data.production.material_options)materialSelect.append(new Option(name,name));materialSelect.value=selected;
     document.body.classList.add('screenMode');view('dashboardPanel');

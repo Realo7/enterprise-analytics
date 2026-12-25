@@ -96,6 +96,8 @@ $('preview').onclick = async () => {
   if ($('header').value) params.set('header_row', $('header').value);
   $('preview').disabled = true; message('正在识别，请稍候…');
   const session=token,file=selectedFile,version=mappingVersion;
+  const reuse=reuseTemplate.checked,unit=uploadUnit.value;
+  reuseTemplate.disabled=uploadUnit.disabled=true;
   $('resultPanel').hidden=true;
   try {
     const result=await request(`/imports/preview?${params}`,{method:'POST',body:form});
@@ -112,6 +114,35 @@ $('preview').onclick = async () => {
       Object.assign(result.preview,{fields:doc.body.fields,sample_rows:doc.body.sample_rows.slice(0,20),
         row_count:doc.body.row_count,warnings:['已自动提取单据明细，审批时一并确认范围。',...doc.body.quality.warnings]});
     }
+    result.uploadUnit=unit;
+    if(reuse){
+      message('正在匹配已审批模板并校验数据…');
+      let applied;
+      try{
+        applied=await request('/imports/'+result.id+'/apply-template',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({amount_unit:unit,preparation_id:result.preparation_id||null})});
+      }catch(error){
+        if(session!==token||file!==selectedFile||version!==mappingVersion||$('uploadPanel').hidden)return;
+        render({...result,filename:file.name});
+        mappingStatus.textContent=error.message+'。请核对文件和入库记录，必要时重新送审。';
+        message(mappingStatus.textContent);return;
+      }
+      if(session!==token||file!==selectedFile||version!==mappingVersion||$('uploadPanel').hidden)return;
+      if(applied.status==='committed'||applied.status==='duplicate'){
+        clearMapping();
+        message(applied.message||('已按企业模板入库 '+applied.row_count+' 条，大屏数据已更新。'));
+        if(currentUser.role==='owner'&&applied.status==='committed'){
+          datasetInput.value=applied.dataset;materialSelect.value='';
+          $('dashboardStart').value=$('dashboardEnd').value='';
+          await refreshDashboard();
+        }
+        return;
+      }
+      if(applied.status==='review'){
+        render({...result,filename:file.name});
+        mappingStatus.textContent=applied.message;message(applied.message);return;
+      }
+    }
     render({...result,filename:file.name});
     message('预览完成，请核对字段与原始数据。');
     if(!aiButton.disabled){
@@ -119,7 +150,7 @@ $('preview').onclick = async () => {
       await suggestMapping();
     }
   } catch(e){if(session===token)message(e.message);}
-  finally{$('preview').disabled=false;}
+  finally{$('preview').disabled=reuseTemplate.disabled=uploadUnit.disabled=false;}
 };
 function view(name) { ['uploadPanel', 'historyPanel', 'dashboardPanel', 'reportPanel', 'industryPanel', 'modelSettingsPanel', 'documentPanel','dailyPanel'].forEach(id => { if ($(id)) $(id).hidden = id !== name; }); $('resultPanel').hidden = true; }
 $('navUpload').onclick = () => view('uploadPanel');

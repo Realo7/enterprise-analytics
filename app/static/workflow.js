@@ -30,9 +30,23 @@ function purchaseDefaults(fields){
   return map;
 }
 let purchaseMap={};
+const uploadUnit=amountUnit.cloneNode(true);
+const reuseTemplate=document.createElement('input');
+reuseTemplate.type='checkbox';reuseTemplate.checked=true;
+const autoLabel=document.createElement('label');
+autoLabel.append(reuseTemplate,' 与已审批模板一致时直接入库');
+const uploadLabel=document.createElement('label');
+uploadLabel.append('本次金额单位 ',uploadUnit);
+$('preview').before(uploadLabel,autoLabel);
+reuseTemplate.onchange=()=>{
+  $('preview').textContent=reuseTemplate.checked?'上传并匹配模板':'预览并用 DeepSeek 建议字段';
+};
+document.addEventListener('sessionReset',()=>{
+  uploadUnit.selectedIndex=0;reuseTemplate.checked=true;reuseTemplate.onchange();
+});
 function startMapping(data){
   mappingVersion++;
-  notes.value='';amountUnit.selectedIndex=0;
+  notes.value='';amountUnit.value=data.uploadUnit||'元';
   purchaseMap=purchaseDefaults(data.preview.fields);
   const blocked=!!data.preview.document_candidate&&!currentPreparation;
   aiButton.disabled=proposeButton.disabled=blocked;
@@ -116,8 +130,9 @@ document.querySelector('nav').addEventListener('click',e=>{
   if(e.target.closest('button')!==reviewButton)reviewPanel.hidden=true;
 },true);
 document.addEventListener('sessionStarted',()=>{
-  $('preview').textContent='DeepSeek 建议字段';
-  $('uploadPanel').querySelector('.badge').textContent='点击建议仅发送表头及列号，不发送数据行';
+  reuseTemplate.onchange();
+  $('uploadPanel').querySelector('.badge').textContent='优先匹配企业模板';
+  $('preview').nextElementSibling.textContent='匹配成功自动追加。首次上传或未匹配时，DeepSeek 仅接收列号和表头。业务含义变化时请取消勾选并重新送审。';
 });
 $('workspace').append(reviewPanel);
 reviewButton.onclick = async () => {
@@ -138,6 +153,7 @@ reviewButton.onclick = async () => {
       const text = document.createElement('p');
       text.textContent = `${item.status === 'approved' ? '已确认' : '待老板确认'} · ${item.body.notes} · 原表金额单位 ${item.body.amount_unit || '历史未声明'}`;
       article.append(text);
+      if(item.body.template_id)text.textContent='已按企业模板自动入库 · 原表金额单位 '+item.body.amount_unit;
       if(item.body.record_count_only)article.append(element('p','基础大屏仅统计已确认的记录数，未定义的金额和业务指标不计算。','notice'));
       for (const mapping of item.body.mappings) {
         const p = document.createElement('p'); const field = item.body.source_fields.find(f => f.column === mapping.column);
