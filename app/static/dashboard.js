@@ -156,6 +156,69 @@ function renderOtherBusinesses(content,data){
   }
   if(data.generic_summary?.metrics.records)renderGeneric(content,data.generic_summary,'基础统计 · 其他已入库表格');
 }
+const dashboardDay=element('input');dashboardDay.type='date';dashboardDay.id='dashboardDay';
+const dailyMode=element('select');
+dailyMode.append(new Option('实时已交','live'),new Option('正式组报','official'));
+const teamSummary=element('section');teamSummary.id='teamSummary';teamSummary.hidden=true;
+$('dashboardPanel').querySelector('.empty').before(teamSummary);
+const teamControls=element('div',undefined,'periodFilter');
+const dayCaption=element('label','团队日报日期 ');dayCaption.append(dashboardDay);
+const teamBody=element('div');
+teamControls.append(dayCaption,dailyMode);teamSummary.append(teamControls,teamBody);
+let teamSeq=0,teamVersion='';
+document.addEventListener('sessionReset',()=>{
+  teamSeq++;teamVersion='';teamSummary.hidden=true;teamBody.replaceChildren();dashboardDay.value='';dailyMode.value='live';
+});
+async function updateTeamScreen(){
+  const seq=++teamSeq,session=token,mode=dailyMode.value;
+  if(!session||currentUser?.role!=='owner'||$('dashboardPanel').hidden||(datasetInput.value||'default')!=='default'){
+    teamSummary.hidden=true;return;
+  }
+  try{
+    const d=await request('/daily'+(dashboardDay.value?'?day='+dashboardDay.value:''));
+    if(seq!==teamSeq||session!==token||$('dashboardPanel').hidden)return;
+    teamSummary.hidden=!d.groups.length;
+    if(!d.groups.length)return;
+    dashboardDay.value=d.day;dashboardDay.max=d.today;
+    const key=d.day+mode+d.fingerprint;
+    if(key===teamVersion)return;
+    teamVersion=key;for(const old of teamBody.querySelectorAll('.chartPlot'))chartObserver.unobserve(old);teamBody.replaceChildren();
+    const expected=d.groups.flatMap(g=>g.rows).filter(r=>r.state!=='rest');
+    const missing=expected.filter(r=>r.state!=='sent');
+    teamBody.append(element('p','实时已交 '+(expected.length-missing.length)+' / '+expected.length+' 人　已上报 '+d.groups.filter(g=>g.release).length+' / '+d.groups.length+' 组'+(missing.length?'　待交或退回 '+missing.map(r=>r.name).join('、'):''),'screenExplanation'));
+    const updated=d.groups.filter(g=>g.release?.changed);
+    if(updated.length)teamBody.append(element('p',updated.map(g=>g.name).join('、')+' 有更新，等待组长重新上报。'));
+    const grid=element('div',undefined,'screenGrid');
+    for(const [kind,label] of Object.entries({sales:'电销',line:'生产',store:'仓运'})){
+      for(const bucket of d[mode][kind]){
+        teamBody.append(element('h3',label+' · '+dailyMode.selectedOptions[0].text+' '+bucket.label));
+        const cards=element('div',undefined,'screenMetrics');
+        for(const [field,value] of Object.entries(bucket.values)){
+          const card=element('div',undefined,'screenMetric');
+          card.append(element('small',d.fields[kind][field]||'综合损耗率'),element('b',value===null?'—':value+(field==='rate'?'%':'')));cards.append(card);
+        }
+        teamBody.append(cards);
+        if(kind!=='sales'){
+          const points=d.groups.filter(g=>g.kind===kind).flatMap(g=>(mode==='live'?g.rows:g.release?.rows||[])
+            .filter(r=>r.state==='sent' && [r.data.material,r.data.spec,r.data.unit].filter(Boolean).join(' / ')===bucket.label)
+            .map(r=>({name:r.name,...r.data.values})));
+          availableChart(grid,bucket.label+(kind==='line'?' · 生产量':' · 结存'),points,kind==='line'?'output':'stock','#37d8ef');
+        }
+      }
+    }
+    teamBody.append(grid);
+    const sales=d.groups.filter(g=>g.kind==='sales').flatMap(g=>(mode==='live'?g.rows:g.release?.rows||[]).filter(r=>r.state==='sent').map(r=>({name:r.name,...r.data.values})));
+    if(sales.length){
+      availableChart(grid,'员工回款（元）',sales,'paid','#37d8ef');
+      availableChart(grid,'员工成交（元）',sales,'amount','#4c9cff');
+      availableChart(grid,'员工通话次数',sales,'calls','#f5b657');
+    }
+    if(!Object.values(d[mode]).some(rows=>rows.length))teamBody.append(element('p',mode==='live'?'当日暂无有效日报':'当日暂无正式组报'));
+    if(!$('dashboardPanel').querySelector('.empty').classList.contains('noOtherData'))teamBody.append(element('h3','其他表格统计（不含已转日报的批次）'));
+  }catch(e){if(session===token)message(e.message);}
+}
+dashboardDay.onchange=dailyMode.onchange=updateTeamScreen;
+setInterval(()=>{if(!document.hidden&&!$('dashboardPanel').hidden)updateTeamScreen();},15000);
 let latestDashboardBatch;
 let pollingDashboard=false;
 setInterval(async()=>{
@@ -181,7 +244,7 @@ async function refreshDashboard() {
       const result=await request(`/industry-results?${query}`);
       if(!token || ownerId!==currentUser?.id)return;
       if(!result.available)throw new Error('该行业数据集尚无分析结果，请先在AI行业分析中确认方案并分析');
-      renderIndustryDashboard(result);return;
+      teamSeq++;teamSummary.hidden=true;renderIndustryDashboard(result);return;
     }
     layoutButton.hidden=false;materialLabel.hidden=false;
     const data=await request(`/dashboard/summary?${query}`);
@@ -190,10 +253,12 @@ async function refreshDashboard() {
     const selected=materialSelect.value;materialSelect.replaceChildren(new Option('全部物料',''));
     for(const name of data.production.material_options)materialSelect.append(new Option(name,name));materialSelect.value=selected;
     document.body.classList.add('screenMode');view('dashboardPanel');
+    teamVersion='';updateTeamScreen();
     const content=$('dashboardPanel').querySelector('.empty');content.className='empty screenContent';chartObserver.disconnect();content.replaceChildren();
     if(data.profile==='generic'){
       layoutButton.hidden=materialLabel.hidden=true;
       $('dashboardPanel').querySelector('h2').textContent='企业经营大屏';
+      if(!data.metrics.records&&!data.quality.undated_records)content.classList.add('noOtherData');
       renderGeneric(content,data);
       return;
     }

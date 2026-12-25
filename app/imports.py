@@ -11,6 +11,10 @@ MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 5000
 MAX_COLUMNS = 100
 ALIASES = {
+    '业务日期':'business_date','通话次数':'calls','成交单数':'orders','成交笔数':'orders',
+    '成交金额（元）':'order_amount','回款金额（元）':'received_amount',
+    '生产量':'output','产量':'output','投入量':'inputs','损耗量':'loss_quantity','规格':'specification',
+    '单位':'unit','计量单位':'unit','库位':'location','已完成任务':'done','未完成任务':'pending','期末库存':'stock',
     '员工名': 'employee_name', '客户名': 'customer_name', '客户姓名': 'customer_name',
     '通话时长': 'call_duration', '是否继续跟进': 'follow_up', '成交金额': 'order_amount',
     '单据编号': 'business_id', '员工姓名': 'employee_name',

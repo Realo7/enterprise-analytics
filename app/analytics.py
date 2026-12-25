@@ -37,7 +37,10 @@ def period(start, end):
 
 
 def initialize_analytics(db):
-    db.executescript('''CREATE TABLE IF NOT EXISTS batch_policies(
+    db.executescript('''CREATE TABLE IF NOT EXISTS daily_imports(
+        tenant TEXT, batch TEXT, day TEXT, uid TEXT, team TEXT, rev INTEGER,
+        PRIMARY KEY(tenant,batch,day,uid));
+        CREATE TABLE IF NOT EXISTS batch_policies(
         batch_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, dataset TEXT NOT NULL,
         mode TEXT NOT NULL, active INTEGER NOT NULL, options TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS operating_reports(
@@ -59,6 +62,7 @@ def active_batches(db, tenant_id, dataset='default'):
     return db.execute('''SELECT c.* FROM committed_batches c
         LEFT JOIN batch_policies p ON p.batch_id=c.batch_id AND p.tenant_id=c.tenant_id
         WHERE c.tenant_id=? AND COALESCE(p.active,1)=1 AND COALESCE(p.dataset,'default')=?
+        AND NOT EXISTS(SELECT 1 FROM daily_imports d WHERE d.tenant=c.tenant_id AND d.batch=c.batch_id)
         ORDER BY c.created_at,c.batch_id''', (tenant_id, dataset)).fetchall()
 
 

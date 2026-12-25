@@ -2,7 +2,7 @@ import hashlib
 import json
 import os
 import secrets
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
@@ -81,7 +81,7 @@ def create_app(data_root: Path | None = None):
 
     @api.post('/api/v1/imports/preview')
     async def preview(file: UploadFile = File(...), sheet: str | None = Query(None),
-                      header_row: int | None = Query(None, ge=1, le=5000), user=Depends(member)):
+                      header_row: int | None = Query(None, ge=1, le=5000), fallback_day: date | None = None, user=Depends(member)):
         data = await file.read(MAX_BYTES + 1)
         await file.close()
         filename = (file.filename or '未命名').replace('\\', '/').split('/')[-1][:200]
@@ -105,6 +105,14 @@ def create_app(data_root: Path | None = None):
                     break
             previous = db.execute('SELECT id FROM imports WHERE tenant_id=? AND uploader_id=? AND sha256=?',
                                   (user['tenant_id'], user['id'], digest)).fetchone()
+            if previous and fallback_day and db.execute(
+                    'SELECT 1 FROM daily_imports WHERE tenant=? AND batch=?',
+                    (user['tenant_id'], previous['id'])).fetchone() and not db.execute(
+                    'SELECT 1 FROM daily_imports WHERE tenant=? AND batch=? AND day=?',
+                    (user['tenant_id'], previous['id'], fallback_day.isoformat())).fetchone():
+                digest = hashlib.sha256((digest + fallback_day.isoformat()).encode()).hexdigest()
+                previous = db.execute('SELECT id FROM imports WHERE tenant_id=? AND uploader_id=? AND sha256=?',
+                                      (user['tenant_id'], user['id'], digest)).fetchone()
             if previous:
                 stored = db.execute('SELECT preview FROM imports WHERE id=?', (previous['id'],)).fetchone()
                 committed = db.execute('SELECT 1 FROM committed_batches WHERE batch_id=?', (previous['id'],)).fetchone()

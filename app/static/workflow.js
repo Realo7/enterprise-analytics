@@ -30,6 +30,15 @@ function purchaseDefaults(fields){
   return map;
 }
 let purchaseMap={};
+const uploadDay=document.createElement('input');
+uploadDay.type='date';uploadDay.id='uploadDay';
+function todayCN(){return new Date(Date.now()+8*3600000).toISOString().slice(0,10);}
+uploadDay.value=uploadDay.max=todayCN();
+const dayLabel=document.createElement('label');
+dayLabel.append('日报日期（原表无日期时使用） ',uploadDay);
+$('preview').before(dayLabel);
+document.addEventListener('sessionStarted',()=>{uploadDay.value=uploadDay.max=todayCN();});
+Object.assign(fieldLabels,{calls:'通话次数',orders:'成交单数',inputs:'投入量',output:'生产量',done:'已完成任务',pending:'未完成任务',stock:'期末库存'});
 const uploadUnit=amountUnit.cloneNode(true);
 const reuseTemplate=document.createElement('input');
 reuseTemplate.type='checkbox';reuseTemplate.checked=true;
@@ -42,7 +51,7 @@ reuseTemplate.onchange=()=>{
   $('preview').textContent=reuseTemplate.checked?'上传并匹配模板':'预览并用 DeepSeek 建议字段';
 };
 document.addEventListener('sessionReset',()=>{
-  uploadUnit.selectedIndex=0;reuseTemplate.checked=true;reuseTemplate.onchange();
+  uploadUnit.selectedIndex=0;uploadDay.value=uploadDay.max=todayCN();reuseTemplate.checked=true;reuseTemplate.onchange();
 });
 function startMapping(data){
   mappingVersion++;
@@ -78,14 +87,14 @@ proposeButton.onclick=async()=>{
   const version=mappingVersion;
   const mappings=[...$('fields').querySelectorAll('select')].map(el=>({column:Number(el.dataset.column),target:el.value||null}));
   const targets=mappings.map(m=>m.target).filter(Boolean);
-  const supported=new Set(['order_amount','received_amount','purchase_amount','loss_rate','inbound_quantity','outbound_quantity','loss_quantity']);
+  const supported=new Set(['calls','orders','inputs','output','done','pending','stock','order_amount','received_amount','purchase_amount','loss_rate','inbound_quantity','outbound_quantity','loss_quantity']);
   const recordCountOnly=!targets.some(target=>supported.has(target));
   if(recordCountOnly && !confirm('本表没有已确认的金额、数量或损耗指标。是否先提交审批，生成基础记录数与批次图表？未映射字段仅保留在原文件中，可在AI行业分析中另行确认业务指标。'))return;
   if(new Set(targets).size!==targets.length){mappingStatus.textContent='多个表头对应同一个标准字段，请调整后再提交。';return;}
   lockMapping(true);mappingStatus.textContent='正在提交审批…';
   try{
     await request(`/imports/${currentImport}/mapping-proposals`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-      mappings,notes:notes.value.trim()||'无补充说明',amount_unit:amountUnit.value,preparation_id:currentPreparation,record_count_only:recordCountOnly
+      mappings,notes:notes.value.trim()||'无补充说明',amount_unit:amountUnit.value,fallback_day:uploadDay.value||todayCN(),preparation_id:currentPreparation,record_count_only:recordCountOnly
     })});
     if(version!==mappingVersion)return;
     proposeButton.textContent='等待老板审批';
@@ -153,6 +162,7 @@ reviewButton.onclick = async () => {
       const text = document.createElement('p');
       text.textContent = `${item.status === 'approved' ? '已确认' : '待老板确认'} · ${item.body.notes} · 原表金额单位 ${item.body.amount_unit || '历史未声明'}`;
       article.append(text);
+      if(item.body.fallback_day)article.append(element('p','缺失日期的日报使用 '+item.body.fallback_day,'muted'));
       if(item.body.template_id)text.textContent='已按企业模板自动入库 · 原表金额单位 '+item.body.amount_unit;
       if(item.body.record_count_only)article.append(element('p','基础大屏仅统计已确认的记录数，未定义的金额和业务指标不计算。','notice'));
       for (const mapping of item.body.mappings) {
@@ -180,7 +190,8 @@ reviewButton.onclick = async () => {
           try{
             const r=await request('/mapping-proposals/'+item.id+'/approve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content_hash:item.content_hash,publish:true})});
             if(session!==token)return;
-            hint.textContent='已入库 '+r.row_count+' 条';
+            hint.textContent=importMessage(r);
+            if(r.daily)dashboardDay.value=r.daily.days.at(-1);
             if(reviewPanel.hidden)return;
             datasetInput.value=r.dataset;materialSelect.value='';
             $('dashboardStart').value=$('dashboardEnd').value='';

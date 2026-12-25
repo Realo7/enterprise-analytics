@@ -1,7 +1,7 @@
 import hashlib
 import json
 import secrets
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Literal
 from decimal import Decimal, InvalidOperation
 
@@ -37,6 +37,7 @@ class Mapping(BaseModel):
 
 
 class Proposal(BaseModel):
+    fallback_day: date | None = None
     mappings: list[Mapping] = Field(min_length=1, max_length=100)
     notes: str = Field(min_length=1, max_length=2000)
     amount_unit: Literal['元', '万元'] = '元'
@@ -55,6 +56,7 @@ class AIConsent(BaseModel):
 
 
 class TemplateImport(BaseModel):
+    fallback_day: date | None = None
     model_config = ConfigDict(extra='forbid')
     amount_unit: Literal['元', '万元']
     preparation_id: str | None = None
@@ -157,7 +159,9 @@ def install_workflow(api, root, member):
                 raise HTTPException(422, '至少映射一个字段')
             if body.record_count_only and BUSINESS_METRICS.intersection(targets):
                 raise HTTPException(422, '已有业务指标，请按标准字段入库')
-            payload = body.model_dump()
+            payload = body.model_dump(mode='json')
+            from app.daily import now
+            payload['fallback_day'] = payload['fallback_day'] or now().date().isoformat()
             if not body.record_count_only:
                 payload.pop('record_count_only')
             payload['source_fields'] = fields
@@ -390,6 +394,8 @@ def install_workflow(api, root, member):
             return {'status': 'preview', 'row_count': len(normalized), 'skipped_duplicates': skipped_duplicates,
                     'replaced_batches': len(previous_rows) if body.mode == 'snapshot' else 0,
                     'expected_revision': revision, 'mode': body.mode, 'dataset': body.dataset}
+        from app.daily_import import submit_import
+        daily_result = submit_import(db, user, proposal, normalized, body, proposal_config)
         now = datetime.now(timezone.utc).isoformat()
         db.execute('INSERT INTO committed_batches VALUES(?,?,?,?,?,?,?,?)',
                    (id_, user['tenant_id'], body.proposal_id, digest, json.dumps(normalized, ensure_ascii=False),
@@ -402,7 +408,7 @@ def install_workflow(api, root, member):
                    (id_, user['tenant_id'], body.dataset, body.mode, 1, json.dumps(body.model_dump())))
         db.execute('INSERT INTO audit_logs VALUES(?,?,?,?,?,?)',
                    (secrets.token_hex(16), user['tenant_id'], user['id'], 'import.commit', id_, now))
-        return {'status': 'committed', 'duplicate': False, 'row_count': len(normalized), 'skipped_duplicates': skipped_duplicates,
+        return {'daily': daily_result, 'status': 'committed', 'duplicate': False, 'row_count': len(normalized), 'skipped_duplicates': skipped_duplicates,
                 'business_key_fields': body.business_key_fields}
 
     @api.get('/api/v1/dashboard/latest')

@@ -17,6 +17,10 @@ async function request(path, options = {}) {
   }
   return data;
 }
+function importMessage(r){
+  return (r.reused_template?'已按企业模板入库 ':'已入库 ')+r.row_count+' 条'+
+    (r.daily?'，已生成 '+r.daily.count+' 份日报，等待组长上报。':'，仅计入表格统计，未生成团队日报。');
+}
 function message(text) { $('status').textContent = text; }
 function reset() {
   view('uploadPanel');
@@ -96,8 +100,9 @@ $('preview').onclick = async () => {
   if ($('header').value) params.set('header_row', $('header').value);
   $('preview').disabled = true; message('正在识别，请稍候…');
   const session=token,file=selectedFile,version=mappingVersion;
-  const reuse=reuseTemplate.checked,unit=uploadUnit.value;
-  reuseTemplate.disabled=uploadUnit.disabled=true;
+  const reuse=reuseTemplate.checked,unit=uploadUnit.value,fallback=uploadDay.value||todayCN();
+  params.set('fallback_day',fallback);
+  uploadDay.disabled=reuseTemplate.disabled=uploadUnit.disabled=true;
   $('resultPanel').hidden=true;
   try {
     const result=await request(`/imports/preview?${params}`,{method:'POST',body:form});
@@ -120,7 +125,7 @@ $('preview').onclick = async () => {
       let applied;
       try{
         applied=await request('/imports/'+result.id+'/apply-template',{method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({amount_unit:unit,preparation_id:result.preparation_id||null})});
+          body:JSON.stringify({amount_unit:unit,fallback_day:fallback,preparation_id:result.preparation_id||null})});
       }catch(error){
         if(session!==token||file!==selectedFile||version!==mappingVersion||$('uploadPanel').hidden)return;
         render({...result,filename:file.name});
@@ -130,7 +135,8 @@ $('preview').onclick = async () => {
       if(session!==token||file!==selectedFile||version!==mappingVersion||$('uploadPanel').hidden)return;
       if(applied.status==='committed'||applied.status==='duplicate'){
         clearMapping();
-        message(applied.message||('已按企业模板入库 '+applied.row_count+' 条，大屏数据已更新。'));
+        message(applied.message||importMessage(applied));
+        if(applied.daily)dashboardDay.value=applied.daily.days.at(-1);
         if(currentUser.role==='owner'&&applied.status==='committed'){
           datasetInput.value=applied.dataset;materialSelect.value='';
           $('dashboardStart').value=$('dashboardEnd').value='';
@@ -150,7 +156,7 @@ $('preview').onclick = async () => {
       await suggestMapping();
     }
   } catch(e){if(session===token)message(e.message);}
-  finally{$('preview').disabled=reuseTemplate.disabled=uploadUnit.disabled=false;}
+  finally{$('preview').disabled=uploadDay.disabled=reuseTemplate.disabled=uploadUnit.disabled=false;}
 };
 function view(name) { ['uploadPanel', 'historyPanel', 'dashboardPanel', 'reportPanel', 'industryPanel', 'modelSettingsPanel', 'documentPanel','dailyPanel'].forEach(id => { if ($(id)) $(id).hidden = id !== name; }); $('resultPanel').hidden = true; }
 $('navUpload').onclick = () => view('uploadPanel');

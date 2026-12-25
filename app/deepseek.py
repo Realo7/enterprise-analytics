@@ -76,6 +76,7 @@ class DeepSeekProvider:
                    'For uncertain fields use target null; never invent a target.')
         system += '采购进货单的金额用purchase_amount，单价用purchase_price，数量用inbound_quantity，商品名称用material_name。每个标准字段最多使用一次。'
         system += '电销明细：员工名用employee_name，客户名用customer_name，通话时长用call_duration，是否继续跟进用follow_up，成交金额用order_amount，回款金额用received_amount。'
+        system += '日报中通话次数用calls、成交单数用orders、投入量用inputs、产量用output、损耗量用loss_quantity、已完成任务用done、未完成任务用pending、期末库存用stock。'
         payload = {'model': self.model, 'messages': [
             {'role': 'system', 'content': system},
             {'role': 'user', 'content': json.dumps({'fields': safe_fields}, ensure_ascii=False)}],

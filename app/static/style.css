@@ -8,6 +8,13 @@
 
 /* The desktop screen gives all remaining viewport height to its chart grid. */
 body.screenMode{background:#071322;color:#d6e7f9}
+body.screenMode #teamSummary{background:transparent;border:0;padding:0;margin:0;flex:none;color:#d5e9fc}
+body.screenMode #teamSummary>div+div{display:grid;gap:12px;margin-top:12px}
+body.screenMode #dashboardPanel:has(#teamSummary:not([hidden])){overflow-y:auto}
+body.screenMode #dashboardPanel:has(#teamSummary:not([hidden])) .screenGrid{grid-template-rows:none;grid-auto-rows:minmax(235px,auto);flex:none}
+body.screenMode #teamSummary .screenGrid:empty{display:none}
+body.screenMode #dashboardPanel:has(#teamSummary:not([hidden])) .screenContent{flex:none}
+body.screenMode #dashboardPanel:has(#teamSummary:not([hidden])) .empty.noOtherData{display:none}
 body.screenMode>aside,body.screenMode main>header,body.screenMode .intro{display:none}
 body.screenMode main{margin:0;max-width:none;padding:16px 24px;min-height:100dvh;display:flex;flex-direction:column}
 body.screenMode #workspace{display:flex;flex:1;min-height:0;flex-direction:column}

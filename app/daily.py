@@ -1,4 +1,4 @@
-"""Daily submissions and immutable team releases, separate from legacy imports."""
+"""Daily submissions and immutable team releases, with linked spreadsheet submissions."""
 import hashlib
 import json
 import secrets
@@ -167,6 +167,31 @@ def board(db,user,day):
         result['fingerprint']=digest(groups)
     return result
 
+def validate_entry(db,body,user,g):
+    kind=g['kind']
+    require(body.values.keys()==FIELDS[kind].keys(),422,'请填写全部业务指标')
+    for k,v in body.values.items():
+        scale=0 if k in ('calls','orders','done','pending') else 2 if k in ('amount','paid') else 4
+        require(v.is_finite() and 0<=v<=10**12 and v.as_tuple().exponent>=-scale,422,'数量或金额格式不正确')
+    if kind!='sales':
+        require(body.material and body.spec and body.unit,422,'请填写物料、规格和单位')
+    else:
+        body.material=body.spec=body.unit=body.location=''
+    if kind=='line':
+        require(body.values['loss']<=body.values['inputs'],422,'损耗不能超过投入量')
+    if kind=='store':
+        require(body.location,422,'请填写库位')
+        key=(body.location,body.material,body.spec,body.unit)
+        others=db.execute("""SELECT payload FROM daily_entries e WHERE tenant=? AND day=? AND uid<>? AND state='sent'
+            AND rev=(SELECT MAX(rev) FROM daily_entries n WHERE n.tenant=e.tenant AND n.team=e.team AND n.day=e.day AND n.uid=e.uid)""",
+            (user['tenant_id'],body.day.isoformat(),user['id']))
+        for other in others:
+            data=json.loads(other[0])
+            require('stock' not in data['values'] or tuple(data[x] for x in ('location','material','spec','unit'))!=key,
+                    409,'该库位和物料规格已有人填报，请由原填报人更正')
+    data=body.model_dump(mode='json',exclude={'team','day','rev'})
+    return data
+
 def install_daily(api,root,member):
     with connect(root) as db:
         db.executescript(SCHEMA)
@@ -232,28 +257,7 @@ def install_daily(api,root,member):
         with connect(root) as db:
             g=target(db,body,user,('employee',))
             require(g['work'] and g['rows'],422,'当天不在应交名单内')
-            kind=g['kind']
-            require(body.values.keys()==FIELDS[kind].keys(),422,'请填写全部业务指标')
-            for k,v in body.values.items():
-                scale=0 if k in ('calls','orders','done','pending') else 2 if k in ('amount','paid') else 4
-                require(v.is_finite() and 0<=v<=10**12 and v.as_tuple().exponent>=-scale,422,'数量或金额格式不正确')
-            if kind!='sales':
-                require(body.material and body.spec and body.unit,422,'请填写物料、规格和单位')
-            else:
-                body.material=body.spec=body.unit=body.location=''
-            if kind=='line':
-                require(body.values['loss']<=body.values['inputs'],422,'损耗不能超过投入量')
-            if kind=='store':
-                require(body.location,422,'请填写库位')
-                key=(body.location,body.material,body.spec,body.unit)
-                others=db.execute("""SELECT payload FROM daily_entries e WHERE tenant=? AND day=? AND uid<>? AND state='sent'
-                    AND rev=(SELECT MAX(rev) FROM daily_entries n WHERE n.tenant=e.tenant AND n.team=e.team AND n.day=e.day AND n.uid=e.uid)""",
-                    (user['tenant_id'],body.day.isoformat(),user['id']))
-                for other in others:
-                    data=json.loads(other[0])
-                    require('stock' not in data['values'] or tuple(data[x] for x in ('location','material','spec','unit'))!=key,
-                            409,'该库位和物料规格已有人填报，请由原填报人更正')
-            data=body.model_dump(mode='json',exclude={'team','day','rev'})
+            data=validate_entry(db,body,user,g)
             return write(db,body,user,g['rows'][0],'sent',data,'')
 
     @api.post('/api/v1/daily/preview')

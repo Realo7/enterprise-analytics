@@ -27,6 +27,16 @@ def prepare_reuse(db, row, body, user):
             JOIN batch_payloads b ON b.batch_id=c.batch_id AND b.tenant_id=c.tenant_id
             WHERE c.tenant_id=? AND b.file_hash=?''', (tenant, payload['file_hash'])):
         if json.loads(prior['preview']).get('sheet') == preview.get('sheet'):
+            links = db.execute('SELECT day,uid FROM daily_imports WHERE tenant=? AND batch=?',
+                               (tenant, prior['id'])).fetchall()
+            if links and body.fallback_day and prior['id'] != batch:
+                if all(link['day'] != body.fallback_day.isoformat() for link in links):
+                    continue
+                from app.daily import roster
+                if all(link['uid'] != user['id'] for link in links) and any(
+                        p['uid']==user['id'] and p['rank']=='employee'
+                        for p in roster(db,tenant,body.fallback_day.isoformat())):
+                    continue
             return {'status': 'duplicate', 'message': '同一文件的该工作表已入库，未重复追加。'}
     if db.execute('SELECT 1 FROM mapping_proposals WHERE tenant_id=? AND batch_id=?',
                   (tenant, batch)).fetchone():
@@ -97,6 +107,8 @@ def prepare_reuse(db, row, body, user):
             return review('计量单位新增或缺失，请重新送审。')
     now = datetime.now(timezone.utc).isoformat()
     proposal = secrets.token_hex(16)
+    from app.daily import now as local_now
+    config['fallback_day'] = (body.fallback_day or local_now().date()).isoformat()
     config.update(source_fields=fields, notes='自动复用企业已审批模板', template_id=template['id'])
     if doc:
         config.update(preparation_id=body.preparation_id, preparation_hash=prepared['content_hash'],
