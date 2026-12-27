@@ -5,17 +5,30 @@ from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.database import connect
+from app.daily import FIELDS
+
+Profile = Literal['sales', 'production', 'daily_sales', 'daily_line', 'daily_store']
+
+
+def layout_key(dataset, profile):
+    # The separator cannot occur in a user supplied dataset name.
+    return f'{profile}:{dataset}' if profile.startswith('daily_') else dataset
+
 
 
 class Card(BaseModel):
     metric: Literal['received_amount', 'order_amount', 'records', 'employees', 'committed_batches',
                     'avg_loss_rate', 'materials', 'departments', 'manufacturers', 'rate_observations',
-                    'inbound_quantity', 'outbound_quantity', 'loss_quantity']
+                    'inbound_quantity', 'outbound_quantity', 'loss_quantity',
+                    'calls', 'orders', 'amount', 'paid', 'output', 'inputs', 'loss', 'rate',
+                    'done', 'pending', 'stock']
+    width: Literal[1, 2] = 1
     title: str = Field(min_length=1, max_length=30)
 
 
 class Layout(BaseModel):
     dataset: str = Field(default='default', pattern=r'^[\w\-]{1,60}$')
+    profile: Profile | None = None
     version: int = Field(ge=0)
     cards: list[Card] = Field(min_length=1, max_length=6)
 
@@ -29,37 +42,58 @@ PRODUCTION = [{'metric': key, 'title': title} for key, title in [
     ('departments','生产部门'), ('manufacturers','生产厂家'), ('rate_observations','有效损耗率单据')]]
 
 
+def catalog(profile):
+    if profile.startswith('daily_'):
+        fields = dict(FIELDS[profile[6:]])
+        if profile == 'daily_line':
+            fields['rate'] = '综合损耗率'
+        return [{'metric': k, 'title': v} for k, v in fields.items()]
+    if profile == 'production':
+        return PRODUCTION + [{'metric': k, 'title': v} for k, v in (
+            ('inbound_quantity', '入库量'), ('outbound_quantity', '出库量'), ('loss_quantity', '损耗量'))]
+    return DEFAULT
+
+
+def read_layout(db, tenant, dataset, profile):
+    row = db.execute('SELECT * FROM dashboard_layouts WHERE tenant_id=? AND dataset=?', (tenant, layout_key(dataset, profile))).fetchone()
+    options = catalog(profile)
+    default = options[:6]
+    cards = json.loads(row['layout']) if row else default
+    allowed = {card['metric'] for card in options}
+    if any(card['metric'] not in allowed for card in cards):
+        cards = default
+    return {'dataset': dataset, 'version': row['version'] if row else 0,
+            'cards': cards, 'options': options, 'profile': profile}
+
 def install_dashboard(api, root, member):
     def owner(user):
         if user['role'] != 'owner':
             raise HTTPException(403, '仅老板可设置大屏')
 
     @api.get('/api/v1/dashboard/layout')
-    def get_layout(dataset: str = 'default', profile: Literal['sales','production'] = 'sales', user=Depends(member)):
+    def get_layout(dataset: str = 'default', profile: Profile = 'sales', user=Depends(member)):
         owner(user)
+        if ':' in dataset:
+            raise HTTPException(422, '数据集名称无效')
         with connect(root) as db:
-            row = db.execute('SELECT * FROM dashboard_layouts WHERE tenant_id=? AND dataset=?', (user['tenant_id'], dataset)).fetchone()
-        default = PRODUCTION if profile == 'production' else DEFAULT
-        cards = json.loads(row['layout']) if row else default
-        allowed = {card['metric'] for card in default}
-        if profile == 'production':
-            allowed.update(('inbound_quantity', 'outbound_quantity', 'loss_quantity'))
-        if any(card['metric'] not in allowed for card in cards):
-            cards = default
-        return {'dataset': dataset, 'version': row['version'] if row else 0,
-                'cards': cards}
+            return read_layout(db, user['tenant_id'], dataset, profile)
 
     @api.put('/api/v1/dashboard/layout')
     def save_layout(body: Layout, user=Depends(member)):
         owner(user)
         if len({card.metric for card in body.cards}) != len(body.cards):
             raise HTTPException(422, '指标不能重复')
+        metrics = {card.metric for card in body.cards}
+        profiles = [body.profile] if body.profile else ['sales', 'production']
+        if not any(metrics <= {c['metric'] for c in catalog(p)} for p in profiles):
+            raise HTTPException(422, '指标不属于当前大屏')
+        key = layout_key(body.dataset, body.profile or 'sales')
         with connect(root) as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT version FROM dashboard_layouts WHERE tenant_id=? AND dataset=?', (user['tenant_id'], body.dataset)).fetchone()
+            row = db.execute('SELECT version FROM dashboard_layouts WHERE tenant_id=? AND dataset=?', (user['tenant_id'], key)).fetchone()
             version = row['version'] if row else 0
             if version != body.version:
                 raise HTTPException(409, '布局版本已变化，请重新打开设置')
             db.execute('INSERT INTO dashboard_layouts VALUES(?,?,?,?) ON CONFLICT(tenant_id,dataset) DO UPDATE SET version=excluded.version,layout=excluded.layout',
-                       (user['tenant_id'], body.dataset, version+1, json.dumps([card.model_dump() for card in body.cards], ensure_ascii=False)))
-        return {'version': version+1, 'cards': [card.model_dump() for card in body.cards]}
+                       (user['tenant_id'], key, version+1, json.dumps([card.model_dump(exclude_defaults=True) for card in body.cards], ensure_ascii=False)))
+        return {'version': version+1, 'cards': [card.model_dump(exclude_defaults=True) for card in body.cards]}

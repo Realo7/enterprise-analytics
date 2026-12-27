@@ -117,3 +117,27 @@ def test_industry_consent_and_model_failure(client,monkeypatch):
     monkeypatch.setattr(industry,'design_plan',fail)
     assert client.post(f'/api/v1/imports/{batch}/industry-plans',headers=owner,json={'consent_structure':True}).status_code==502
     assert client.get('/api/v1/industry-plans',headers=owner).json()['items']==[]
+
+
+def test_offline_industry_recommendations(client, monkeypatch):
+    monkeypatch.setattr(industry, 'design_plan', lambda *_: pytest.fail('unexpected external call'))
+    owner = auth(client, 'owner')
+    batch = upload(client, owner, content='日期,维修类型,收费（元）,工时,手机号\n2026-01-01,A,100,1,123456'.encode())
+    url = f'/api/v1/imports/{batch}/local-industry-plans'
+    assert client.post(url, headers=auth(client,'employee')).status_code == 403
+    assert client.post(url, headers=auth(client,'other')).status_code == 404
+    draft = client.post(url, headers=owner).json()
+    assert draft['status'] == 'draft'
+    plan = draft['plan']
+    assert plan['industry'] == '维修服务' and plan['date_field'] == 'f1'
+    assert [m['numerator'] for m in plan['metrics']] == [None, None, 'f3']
+    assert plan['metrics'][1]['group_by'] == 'f2'
+    assert plan['fields'][-1]['kind'] == 'text'
+
+
+def test_unknown_headers_and_multiple_units():
+    for names in [('编号', '联系方式'), ('生产量（件）', '投入量（件）', '单位')]:
+        draft = industry.local_plan({'fields': [
+            dict(column=i, source_name=name, non_empty=1, numeric_count=1, date_count=0)
+            for i, name in enumerate(names, 1)]})
+        assert [m.operation for m in draft.metrics] == ['count']

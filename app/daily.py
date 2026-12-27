@@ -123,6 +123,40 @@ def summarize(kind,rows):
         result.append({'label':' / '.join(filter(None,key)), 'values':values})
     return result
 
+def aggregate_modes(result):
+    for mode in ('live', 'official'):
+        result[mode] = {
+            kind: summarize(kind, [
+                row for group in result['groups'] if group['kind'] == kind
+                for row in (group['rows'] if mode == 'live' else (group['release'] or {}).get('rows', []))
+            ]) for kind in FIELDS
+        }
+
+
+def dashboard_scope(result, team, person):
+    groups = result['groups']
+    result['teams'] = [{'id': g['id'], 'name': g['name']} for g in groups]
+    selected = [g for g in groups if not team or g['id'] == team]
+    result['members'] = [
+        {'id': r['uid'], 'name': r['name'], 'team': g['name']}
+        for g in selected for r in g['rows']
+    ]
+    if person:
+        selected = [g for g in selected if any(r['uid'] == person for r in g['rows'])]
+        for group in selected:
+            for source in (group, group['release']):
+                if source:
+                    source['rows'] = [r for r in source['rows'] if r['uid'] == person]
+                    source['totals'] = summarize(group['kind'], source['rows'])
+    result['groups'] = selected
+    if team or person:
+        aggregate_modes(result)
+    result.pop('accounts')
+    result.pop('people')
+    result['fingerprint'] = digest([team, person, groups, result['teams']])
+    return result
+
+
 def board(db,user,day):
     tenant=user['tenant_id']
     teams,people,rank=scope(db,user,day)
@@ -161,9 +195,7 @@ def board(db,user,day):
     if rank=='owner':
         result['people']=people
         result['accounts']=[r[0] for r in db.execute("SELECT username FROM users WHERE tenant_id=? AND role='employee' AND active=1",(tenant,))]
-        for mode in ('live','official'):
-            result[mode]={k:summarize(k,[r for g in groups if g['kind']==k for r in
-                (g['rows'] if mode=='live' else (g['release'] or {}).get('rows',[]))]) for k in FIELDS}
+        aggregate_modes(result)
         result['fingerprint']=digest(groups)
     return result
 
@@ -201,6 +233,17 @@ def install_daily(api,root,member):
         with connect(root) as db:
             db.execute('BEGIN')
             return board(db,user,(day or now().date()).isoformat())
+
+    @api.get('/api/v1/daily/dashboard')
+    def daily_dashboard(day: date | None = None, team: str = '', person: str = '', user=Depends(member)):
+        require(user['role'] == 'owner')
+        with connect(root) as db:
+            db.execute('BEGIN')
+            from app.dashboard import read_layout
+            result = dashboard_scope(board(db, user, (day or now().date()).isoformat()), team, person)
+            result['layouts'] = {k: read_layout(db, user['tenant_id'], 'default', 'daily_' + k) for k in FIELDS}
+            result['fingerprint'] = digest([result['fingerprint'], result['layouts']])
+            return result
 
     @api.post('/api/v1/daily/teams')
     def create_team(body:Team,user=Depends(member)):

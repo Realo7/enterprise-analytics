@@ -6,11 +6,13 @@ const industrySource=document.createElement('select');industrySource.id='industr
 const industryContext=document.createElement('textarea');industryContext.id='industryContext';industryContext.placeholder='例如：这是维修门店工单，金额为元，工时为小时；希望了解客单价、返修率及不同服务类型表现。勿填写个人信息或商业秘密。';
 const industryConsent=document.createElement('input');industryConsent.type='checkbox';industryConsent.id='industryConsent';
 const consentLabel=element('label','允许将表头、非空/数字/日期数量及上面的业务说明发送给DeepSeek。不发送明细值；请先检查表头和说明是否含敏感信息。');consentLabel.append(industryConsent);
+const localGenerate=element('button','本地识别行业与指标（不联网）');
+localGenerate.id='localGenerate';
 const industryGenerate=element('button','让DS设计分析方案','primary');industryGenerate.id='industryGenerate';
 const industryMode=choice([['append','追加到当前数据集'],['snapshot','快照替换当前有效数据']], 'append');industryMode.id='industryCommitMode';
 const industryExclusions=inputValue('',10000);industryExclusions.id='industryCommitExclusions';industryExclusions.placeholder='本次额外排除原始行号，逗号分隔';
 const industrySaved=element('div');const industryEditor=element('div');industryEditor.id='industryEditor';const industryResult=element('div');industryResult.id='industryResult';
-industryPanel.append(element('label','源表格'),industrySource,industryContext,consentLabel,industryGenerate,element('label','正式入库方式'),industryMode,industryExclusions,industrySaved,industryEditor,industryResult);
+industryPanel.append(element('label','源表格'),industrySource,localGenerate,industryContext,consentLabel,industryGenerate,element('label','正式入库方式'),industryMode,industryExclusions,industrySaved,industryEditor,industryResult);
 let industryDraft=null;
 async function loadIndustry(){
   document.body.classList.remove('screenMode');view('industryPanel');
@@ -26,19 +28,23 @@ async function loadIndustry(){
 }
 industryButton.onclick=loadIndustry;
 const industryFromUpload=element('button','让DS设计新字段和指标');industryFromUpload.id='industryFromUpload';industryFromUpload.hidden=true;industryFromUpload.onclick=loadIndustry;$('resultPanel').append(industryFromUpload);
-industryGenerate.onclick=async()=>{
+industryGenerate.onclick=()=>generatePlan(false);
+localGenerate.onclick=()=>generatePlan(true);
+async function generatePlan(local){
+  const batch=industrySource.value,session=token;
   if(!industrySource.value)return message('请先上传并预览表格');
-  if(!industryConsent.checked)return message('请先确认发送范围');
-  try{
+  if(!local&&!industryConsent.checked)return message('请先确认发送范围');
+  if(!local)try{
   const reviews=await request(`/document-reviews?${new URLSearchParams({batch_id:industrySource.value})}`);
   if(!reviews.items.some(item=>item.status==='approved')){message('请先确认源文件解析，再设计指标。');await loadDocuments(industrySource.value);return;}
   }catch(e){message(e.message);return;}
-  const owner=currentUser?.id;industryGenerate.disabled=true;message('DS正在设计分析方案，通常需要几十秒……');
+  if(session!==token||batch!==industrySource.value)return;
+  const owner=currentUser?.id;localGenerate.disabled=industryGenerate.disabled=true;message(local?'正在本地识别…':'DS正在设计分析方案，通常需要几十秒……');
   try{
-    const draft=await request(`/imports/${industrySource.value}/industry-plans`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({context:industryContext.value,consent_structure:true})});
-    if(owner!==currentUser?.id || !token)return;
+    const draft=local?await request(`/imports/${batch}/local-industry-plans`,{method:'POST'}):await request(`/imports/${batch}/industry-plans`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({context:industryContext.value,consent_structure:true})});
+    if(owner!==currentUser?.id||!token||session!==token||batch!==industrySource.value)return;
     editIndustry(draft);message('方案草稿已生成，请核对字段、指标公式、单位和待确认项。');
-  }catch(e){message(e.message);}finally{industryGenerate.disabled=false;}
+  }catch(e){message(e.message);}finally{localGenerate.disabled=industryGenerate.disabled=false;}
 };
 function inputValue(value,max=100){const input=document.createElement('input');input.value=value??'';input.maxLength=max;return input;}
 function choice(options,value){const select=document.createElement('select');for(const [key,label] of options)select.append(new Option(label,key));select.value=value??'';return select;}
@@ -65,6 +71,14 @@ function editIndustry(draft){
     const description=document.createElement('textarea');description.value=m.description;description.maxLength=500;
     for(const [title,control] of [['指标名称',label],['计算方式',op],['计算字段/分子',num],['第二字段/分母',den],['按哪个字段分组',group],['结果单位（百分比填%）',unit],['计算口径与限制',description]]){const wrap=element('label',title);wrap.append(control);card.append(wrap);}
     const synchronize=()=>{num.disabled=approved || op.value==='count';den.disabled=approved || !['ratio','difference'].includes(op.value);if(op.value==='count')num.value='';if(!['ratio','difference'].includes(op.value))den.value='';};op.onchange=synchronize;synchronize();
+    const chartHint=element('p',undefined,'notice');
+    const suggestChart=()=>{
+      const by=fieldRows.find(row=>row.f.id===group.value);
+      chartHint.textContent='推荐图表 · '+(by?(by.kind.value==='date'?'日期趋势折线图':'分类对比条形图'):date.value?'指标卡与每日趋势':'指标卡')+'，实际展示取决于有效数据。';
+    };
+    group.onchange=suggestChart;date.addEventListener('change',suggestChart);
+    fieldRows.forEach(row=>row.kind.addEventListener('change',suggestChart));
+    suggestChart();card.append(chartHint);
     industryEditor.append(card);metricRows.push({m,label,op,num,den,group,unit,description});
   }
   industryEditor.append(element('p','比率按同一批有效行的两列合计相除，单位为%时乘100；差值按同一批有效行合计相减。平均值的结果单位设为%时，均值乘100（适用于0/1标记或比例小数）。空值/非数字不补零。分组指标只展示组内结果，不自动计算跨组总值。单位仅按上方明确确认的倍数换算；混合计量单位的数量不能直接汇总。','notice'));

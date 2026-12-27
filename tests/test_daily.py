@@ -49,6 +49,15 @@ def test_daily_chain(client):
     assert view['live']['sales'][0]['values']['paid']=='1000'
     post(lead,'release',409,**args)
     row=next(r for r in view['groups'][0]['rows'] if r['name']=='coworker')
+    dashboard = url + '/dashboard'
+    params = {'day': day, 'team': team, 'person': row['uid']}
+    scoped = client.get(dashboard, headers=owner, params=params).json()
+    assert scoped['live']['sales'][0]['values']['paid'] == '400'
+    assert scoped['official']['sales'] == []
+    assert len(scoped['groups'][0]['rows']) == 1
+    assert client.get(dashboard, headers=other, params=params).json()['groups'] == []
+    assert client.get(dashboard, headers=lead).status_code == 403
+    assert client.get(dashboard, headers=employee).status_code == 403
     post(lead,'return',team=team,day=day,uid=row['uid'],rev=1,note='correct')
     assert get(peer)['groups'][0]['rows'][0]['reason']=='correct'
     send(peer,200,2)
@@ -89,3 +98,15 @@ def test_lines_inventory_and_previous(client,monkeypatch):
         post(h,'submit',409 if i else 200,day=str(tomorrow.date()),team=tid,rev=0,material='A',unit='kg',spec='S',
              location='A1',values=dict(done=4,pending=1,stock=65))
     assert view()['live']['store'][0]['values']['stock']=='65'
+
+
+def test_dashboard_layout_scope_and_version(client):
+    owner = auth(client, 'owner')
+    url = '/api/v1/dashboard/layout'
+    body = dict(profile='daily_sales', version=0, cards=[dict(metric='paid', title='回款', width=2)])
+    assert client.put(url, headers=owner, json=body).status_code == 200
+    assert client.put(url, headers=owner, json=body).status_code == 409
+    assert client.put(url, headers=owner, json={**body, 'profile': 'daily_line'}).status_code == 422
+    assert client.get(url, headers=owner).json()['version'] == 0
+    assert client.get(url+'?profile=daily_sales', headers=auth(client,'other')).json()['version'] == 0
+    assert client.get('/api/v1/daily/dashboard', headers=owner).json()['layouts']['sales']['cards'] == body['cards']

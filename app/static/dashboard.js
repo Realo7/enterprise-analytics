@@ -10,7 +10,7 @@ const materialSelect=document.createElement('select'); materialSelect.append(new
 const materialLabel=element('label','物料范围'); materialLabel.append(materialSelect);
 const toolbar=document.querySelector('#dashboardPanel .periodFilter'); toolbar.prepend(datasetLabel,materialLabel);
 const fullButton=element('button','全屏展示'); const backButton=element('button','返回工作台');
-const layoutButton=element('button','设置指标顺序与名称');
+const layoutButton=element('button','配置表格指标卡');
 toolbar.append(layoutButton,fullButton,backButton);
 fullButton.onclick=()=>document.documentElement.requestFullscreen().catch(e=>message(e.message));
 backButton.onclick=()=>{document.body.classList.remove('screenMode'); if(document.fullscreenElement) document.exitFullscreen();};
@@ -164,22 +164,44 @@ $('dashboardPanel').querySelector('.empty').before(teamSummary);
 const teamControls=element('div',undefined,'periodFilter');
 const dayCaption=element('label','团队日报日期 ');dayCaption.append(dashboardDay);
 const teamBody=element('div');
-teamControls.append(dayCaption,dailyMode);teamSummary.append(teamControls,teamBody);
+const teamFilter=element('select'), personFilter=element('select');
+teamFilter.id='screenTeam';personFilter.id='screenPerson';
+teamFilter.setAttribute('aria-label','小组');personFilter.setAttribute('aria-label','员工');
+function populateScope(select,items,label,value){
+  select.replaceChildren(new Option(label,''),...items.map(i=>new Option(i.team?i.team+' · '+i.name:i.name,i.id)));
+  if(items.some(i=>i.id===value))select.value=value;
+}
+teamFilter.onchange=()=>{personFilter.value='';updateTeamScreen();};
+personFilter.onchange=()=>updateTeamScreen();
+teamControls.append(dayCaption,dailyMode,teamFilter,personFilter);teamSummary.append(teamControls,teamBody);
 let teamSeq=0,teamVersion='';
 document.addEventListener('sessionReset',()=>{
-  teamSeq++;teamVersion='';teamSummary.hidden=true;teamBody.replaceChildren();dashboardDay.value='';dailyMode.value='live';
+  teamFilter.replaceChildren();personFilter.replaceChildren();teamSeq++;teamVersion='';teamSummary.hidden=true;teamBody.replaceChildren();dashboardDay.value='';dailyMode.value='live';
 });
 async function updateTeamScreen(){
   const seq=++teamSeq,session=token,mode=dailyMode.value;
+  const scope=[dashboardDay.value,mode,teamFilter.value,personFilter.value].join('|');
+  if(teamBody.dataset.scope!==scope){
+    teamVersion='';
+    for(const plot of teamBody.querySelectorAll('.chartPlot'))chartObserver.unobserve(plot);
+    teamBody.replaceChildren(element('p','正在更新日报…'));
+  }
   if(!session||currentUser?.role!=='owner'||$('dashboardPanel').hidden||(datasetInput.value||'default')!=='default'){
     teamSummary.hidden=true;return;
   }
   try{
-    const d=await request('/daily'+(dashboardDay.value?'?day='+dashboardDay.value:''));
+    const team=teamFilter.value,person=personFilter.value;
+    const params=new URLSearchParams({team,person});
+    if(dashboardDay.value)params.set('day',dashboardDay.value);
+    const d=await request('/daily/dashboard?'+params);
     if(seq!==teamSeq||session!==token||$('dashboardPanel').hidden)return;
+    populateScope(teamFilter,d.teams,'全部小组',team);
+    populateScope(personFilter,d.members,'全部员工',person);
+    if(team!==teamFilter.value||person!==personFilter.value)return updateTeamScreen();
     teamSummary.hidden=!d.groups.length;
-    if(!d.groups.length)return;
+    if(!d.groups.length){teamVersion='';teamBody.replaceChildren();return;}
     dashboardDay.value=d.day;dashboardDay.max=d.today;
+    teamBody.dataset.scope=[d.day,mode,teamFilter.value,personFilter.value].join('|');
     const key=d.day+mode+d.fingerprint;
     if(key===teamVersion)return;
     teamVersion=key;for(const old of teamBody.querySelectorAll('.chartPlot'))chartObserver.unobserve(old);teamBody.replaceChildren();
@@ -188,14 +210,42 @@ async function updateTeamScreen(){
     teamBody.append(element('p','实时已交 '+(expected.length-missing.length)+' / '+expected.length+' 人　已上报 '+d.groups.filter(g=>g.release).length+' / '+d.groups.length+' 组'+(missing.length?'　待交或退回 '+missing.map(r=>r.name).join('、'):''),'screenExplanation'));
     const updated=d.groups.filter(g=>g.release?.changed);
     if(updated.length)teamBody.append(element('p',updated.map(g=>g.name).join('、')+' 有更新，等待组长重新上报。'));
+    const late=expected.filter(r=>r.state==='sent'&&r.late);
+    if(late.length)teamBody.append(element('p','迟交 '+late.length+' 人 · '+late.map(r=>r.name).join('、'),'lateNotice'));
+    const details=element('details');
+    details.append(element('summary','查看各组提交状态与个人明细'));
+    for(const g of d.groups){
+      const rows=mode==='live'?g.rows:g.release?.rows||[];
+      details.append(element('h4',g.name+' · '+(g.release?'已上报 v'+g.release.rev:'待上报')));
+      const table=element('table');
+      table.append(tableRow(['员工','提交状态','物料 / 规格 / 单位',...Object.values(d.fields[g.kind])]));
+      for(const r of rows){
+        const data=r.state==='sent'?r.data:null;
+        const status=data?(r.late?'已交 · 迟交':'已交'):r.state==='rest'?'休息':r.state==='missing'?'本日未提交':'已退回';
+        table.append(tableRow([r.name,status,data?[data.material,data.spec,data.unit].filter(Boolean).join(' / '):'—',
+          ...Object.keys(d.fields[g.kind]).map(k=>data?.values[k]??'—')]));
+        if(!data&&r.previous){
+          const prev=r.previous.data;
+          table.append(tableRow([r.name,r.previous.day+' 参考，未计入',[prev.material,prev.spec,prev.unit].filter(Boolean).join(' / '),
+            ...Object.keys(d.fields[g.kind]).map(k=>prev.values[k]??'—')]));
+        }
+      }
+      if(rows.length)details.append(table);
+    }
+    teamBody.append(details);
     const grid=element('div',undefined,'screenGrid');
     for(const [kind,label] of Object.entries({sales:'电销',line:'生产',store:'仓运'})){
+      if(!d[mode][kind].length)continue;
+      const heading=element('h3',label+' · '+dailyMode.selectedOptions[0].text);
+      const edit=element('button','配置指标','editKpis');
+      edit.onclick=()=>editLayout(d.layouts[kind],updateTeamScreen);
+      heading.append(edit);teamBody.append(heading);
       for(const bucket of d[mode][kind]){
-        teamBody.append(element('h3',label+' · '+dailyMode.selectedOptions[0].text+' '+bucket.label));
+        if(bucket.label)teamBody.append(element('h4',bucket.label));
         const cards=element('div',undefined,'screenMetrics');
-        for(const [field,value] of Object.entries(bucket.values)){
-          const card=element('div',undefined,'screenMetric');
-          card.append(element('small',d.fields[kind][field]||'综合损耗率'),element('b',value===null?'—':value+(field==='rate'?'%':'')));cards.append(card);
+        for(const item of d.layouts[kind].cards){
+          const value=bucket.values[item.metric];
+          cards.append(metricCard(item,value,item.metric==='rate'?'%':''));
         }
         teamBody.append(cards);
         if(kind!=='sales'){
@@ -215,7 +265,13 @@ async function updateTeamScreen(){
     }
     if(!Object.values(d[mode]).some(rows=>rows.length))teamBody.append(element('p',mode==='live'?'当日暂无有效日报':'当日暂无正式组报'));
     if(!$('dashboardPanel').querySelector('.empty').classList.contains('noOtherData'))teamBody.append(element('h3','其他表格统计（不含已转日报的批次）'));
-  }catch(e){if(session===token)message(e.message);}
+  }catch(e){
+    if(seq===teamSeq&&session===token){
+      teamVersion='';
+      teamBody.replaceChildren(element('p','日报刷新失败，稍后自动重试。'));
+      message(e.message);
+    }
+  }
 }
 dashboardDay.onchange=dailyMode.onchange=updateTeamScreen;
 setInterval(()=>{if(!document.hidden&&!$('dashboardPanel').hidden)updateTeamScreen();},15000);
@@ -291,7 +347,7 @@ async function refreshDashboard() {
     const definitions=layout.cards.filter(card=>metrics[card.metric]!==null && metrics[card.metric]!==undefined).map(card=>[card.metric,card.title,card.metric==='avg_loss_rate'?'%':card.metric==='records'?'条':'']);
     if(!isProduction && metrics.call_count) definitions.push(['call_count','通话次数','次'],['deal_count','成交笔数','笔']);
     const cards=element('div',undefined,'screenMetrics');
-    for(const [key,label,unit] of definitions){const card=element('div',undefined,'screenMetric');card.append(element('small',label),element('b',metrics[key]===null?'—':String(metrics[key]??'—')+unit));cards.append(card);}content.append(cards);
+    for(const [key,label,unit] of definitions)cards.append(metricCard(layout.cards.find(c=>c.metric===key)||{title:label},metrics[key],unit));content.append(cards);
     if(isProduction)content.append(element('p',prod.rate_definition+' '+prod.quantity_note+(prod.inconsistent_rates?` 有${prod.inconsistent_rates}条原表损耗率与数量计算不一致。`:''),'screenExplanation'));
     if(isProduction && prod.homogeneous_quantities)content.append(element('p',`当前物料与规格：入库 ${metrics.inbound_quantity ?? '缺失'} · 出库 ${metrics.outbound_quantity ?? '缺失'} · 损耗 ${metrics.loss_quantity ?? '缺失'}（原表计量单位）`,'screenExplanation'));
     const grid=element('div',undefined,'screenGrid');grid.classList.toggle('productionGrid',isProduction);content.append(grid);
@@ -317,23 +373,64 @@ layoutButton.onclick=async()=>{
   try{
     const dataset=datasetInput.value || 'default';
     const current=await request(`/dashboard/layout?${new URLSearchParams({dataset,profile:layoutButton.dataset.profile || 'sales'})}`);
-    const panel=element('div');const inputs=[];
-    for(const card of current.cards){
-      const row=element('div');const title=document.createElement('input');title.value=card.title;title.maxLength=30;
-      const position=document.createElement('input');position.type='number';position.min=1;position.max=current.cards.length;position.value=inputs.length+1;
-      row.append(element('label',card.metric),title,position);panel.append(row);inputs.push({card,title,position});
-    }
-    const save=element('button','保存布局');save.onclick=async()=>{
-      try{
-        const positions=inputs.map(i=>Number(i.position.value));
-        if(new Set(positions).size!==inputs.length || positions.some(n=>!Number.isInteger(n)||n<1||n>inputs.length))throw new Error('请填写连续且不重复的顺序');
-        const cards=inputs.sort((a,b)=>Number(a.position.value)-Number(b.position.value)).map(i=>({metric:i.card.metric,title:i.title.value}));
-        await request('/dashboard/layout',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({dataset,version:current.version,cards})});
-        await refreshDashboard();
-      }catch(e){message(e.message);}
-    };panel.append(save);$('dashboardPanel').querySelector('.empty').replaceChildren(panel);
+    editLayout(current,refreshDashboard);
   }catch(e){message(e.message);}
 };
+
+function metricCard(item,value,unit){
+  const card=element('div',undefined,'screenMetric');
+  if(item.width===2)card.classList.add('wideMetric');
+  card.append(element('small',item.title),element('b',value==null?'—':String(value)+unit));
+  return card;
+}
+
+function editLayout(current,refresh){
+  const dialog=element('dialog',undefined,'layoutEditor');
+  const list=element('div'), add=element('select'), error=element('p');
+  const save=element('button','保存布局','primary'),cancel=element('button','取消');
+  let items=current.cards.map(c=>({...c})),dragged;
+  function move(from,to){
+    if(to<0||to>=items.length||from===to)return;
+    items.splice(to,0,items.splice(from,1)[0]);draw();
+  }
+  function draw(){
+    list.replaceChildren();
+    items.forEach((item,i)=>{
+      const row=element('div',undefined,'layoutRow');row.draggable=true;
+      row.ondragstart=e=>{dragged=i;e.dataTransfer.setData('text/plain',String(i));};
+      row.ondragend=()=>{dragged=undefined;};
+      row.ondragover=e=>e.preventDefault();
+      row.ondrop=e=>{e.preventDefault();if(dragged!=null)move(dragged,i);dragged=undefined;};
+      const title=element('input');title.maxLength=30;title.value=item.title;
+      title.oninput=()=>{item.title=title.value;};
+      const width=element('select');width.append(new Option('标准','1'),new Option('加宽','2'));
+      width.value=String(item.width||1);width.onchange=()=>{item.width=Number(width.value);};
+      const up=element('button','↑'),down=element('button','↓'),remove=element('button','移除');
+      up.disabled=i===0;down.disabled=i===items.length-1;remove.disabled=items.length===1;
+      up.onclick=()=>move(i,i-1);down.onclick=()=>move(i,i+1);
+      remove.onclick=()=>{items.splice(i,1);draw();};
+      row.append(element('span','⠿ '+current.options.find(c=>c.metric===item.metric).title),title,width,up,down,remove);
+      list.append(row);
+    });
+    add.replaceChildren(new Option('＋ 添加指标',''),...current.options.filter(c=>!items.some(x=>x.metric===c.metric)).map(c=>new Option(c.title,c.metric)));
+    add.disabled=add.options.length===1||items.length>=6;
+  }
+  add.onchange=()=>{if(add.value)items.push({...current.options.find(c=>c.metric===add.value)});draw();};
+  save.onclick=async()=>{
+    if(items.some(x=>!x.title.trim())){error.textContent='请填写指标名称';return;}
+    save.disabled=true;
+    try{
+      const {dataset,version,profile}=current;
+      await request('/dashboard/layout',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({dataset,version,profile,cards:items})});
+      dialog.close();await refresh();
+    }catch(e){error.textContent=e.message;save.disabled=false;}
+  };
+  cancel.onclick=()=>dialog.close();
+  dialog.onclose=()=>dialog.remove();
+  dialog.append(element('h2','配置指标卡'),element('p','拖动或用箭头排序。保存后应用于本企业当前数据集的同类指标卡。'),list,add,error,cancel,save);
+  draw();document.body.append(dialog);dialog.showModal();
+}
+document.addEventListener('sessionReset',()=>document.querySelector('.layoutEditor')?.close());
 
 function renderIndustryDashboard(data){
   document.body.classList.add('screenMode');view('dashboardPanel');

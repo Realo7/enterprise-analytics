@@ -20,3 +20,23 @@ body:has(#dailyPanel:not([hidden])) .intro{display:none}
 .mappingStatus{background:#edf7f5;color:#145d61;border-radius:8px;padding:12px;margin:0}
 #mappingReviews article{border-top:1px solid #d9e5eb;padding:8px 0 18px}
 #mappingReviews h3{overflow-wrap:anywhere}
+
+/* 0.9.2 owner dashboard */
+.screenMode .screenMetrics{grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr));margin-block:12px 20px}
+.screenMode .screenMetric{border-top:2px solid #40d9c7;background:linear-gradient(125deg,#12334c,#102439);overflow-wrap:anywhere}
+.screenMode .screenMetric:nth-child(2n){border-top-color:#679ef8}
+.screenMode .screenMetric:nth-child(3n){border-top-color:#eca855}
+.screenMode .screenMetric b{font-variant-numeric:tabular-nums}
+@media(min-width:760px){.screenMode .wideMetric{grid-column:span 2}}
+#teamSummary details{overflow:auto;padding:12px;background:#102439;border-radius:10px;color:#c0d6e7}
+#teamSummary summary{cursor:pointer}
+#teamSummary .editKpis{margin-left:16px;font-size:13px;padding:5px 12px}
+dialog.layoutEditor{background:#102439;color:#e2f2fc;border:1px solid #365571;border-radius:14px;padding:24px;max-width:min(840px,94vw)}
+.layoutEditor::backdrop{background:#040f1dcc}
+.layoutEditor .layoutRow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px;cursor:grab}
+.layoutEditor .layoutRow span{min-width:145px}
+.layoutEditor button{margin:2px}
+.layoutEditor .layoutRow input{max-width:170px}
+.layoutEditor select,.layoutEditor input{background:#19364c;color:#fff;border:1px solid #456782;padding:8px;border-radius:6px}
+
+#teamSummary .lateNotice{color:#ffc874}
