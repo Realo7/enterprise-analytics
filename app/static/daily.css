@@ -59,3 +59,17 @@ dialog.layoutEditor{background:#102439;color:#e2f2fc;border:1px solid #365571;bo
 #teamReportPanel button{margin:4px}
 #teamReportPanel td{font-variant-numeric:tabular-nums}
 #teamReportPanel tr:first-child{color:#215569;font-weight:600}
+
+.attribution{margin-top:18px;border-top:1px solid #cedfe6;padding:14px 0}
+.bridgeGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.bridgeGrid>div{display:grid;gap:5px;background:#fff;border:1px solid #dae5eb;border-radius:10px;padding:14px}
+.bridgeGrid strong{font-size:22px;font-variant-numeric:tabular-nums;color:#12495b}
+.bridgeGrid small{color:#516d7b}
+.impactRow{display:grid;grid-template-columns:120px minmax(50px,1fr) minmax(105px,auto);align-items:center;gap:12px;margin:12px 0}
+.impactRow div{background:#e3ecf1;border-radius:6px}
+.impactRow div span{display:block;height:10px;border-radius:6px}
+.impactRow .up{background:#118677}
+.impactRow .down{background:#dd704d}
+.impactRow b{text-align:right;font-variant-numeric:tabular-nums}
+.nextActions{border-left:3px solid #278577;background:#e7f4f1;padding:10px 16px}
+.nextActions h4{margin:4px 0;color:#185951}

@@ -189,3 +189,16 @@ def install_team_reports(api,root,member):
             if not row:
                 raise HTTPException(404,'报表不存在')
             return unpack(row)
+
+
+    @api.get('/api/v1/team-reports/{id_}/analysis')
+    def explain(id_:str,tenant=Depends(owner)):
+        from app.attribution import analyze
+        return analyze(root,tenant,load(id_,tenant))
+
+    @api.post('/api/v1/team-reports/{id_}/analysis')
+    def prioritize(id_:str,consent_aggregates: bool=False,tenant=Depends(owner)):
+        from app.attribution import prioritize_actions
+        if not consent_aggregates:
+            raise HTTPException(422,'请确认发送去标识的汇总指标')
+        return prioritize_actions(root,tenant,explain(id_,tenant))
