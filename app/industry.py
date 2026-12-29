@@ -136,7 +136,7 @@ SECTORS = {
 }
 ADDITIVE = {'成交金额', '回款金额', '实收金额', '采购金额', '收费', '维修费用', '运费',
             '通话次数', '成交单数', '已完成任务', '未完成任务', '工时',
-            '生产量', '投入量', '损耗量', '采购数量', '入库数量', '出库数量'}
+            '生产量', '投入量', '损耗量', '采购数量', '入库数量', '出库数量', '收入', '支出', '成本', '销售额', '营业额', '费用', '利润'}
 DIMENSIONS = {'部门', '生产线', '仓库', '维修类型', '运输方式', '供应商', '跟进状态', '门店'}
 
 
@@ -419,3 +419,45 @@ def install_industry(api,root,member):
                 try: result.update(calculate(IndustryPlan.model_validate_json(saved['body']),rows,start,end))
                 except ValueError as exc: raise HTTPException(422,str(exc)) from None
             return {'available':True,**result}
+
+
+def mapping_results(db, tenant, batches, start, end):
+    """Recompute only approved extra measures. Never combine unmatched plans."""
+    plans = {}
+    for batch in batches:
+        if '"extra_f' not in batch['records']:
+            continue
+        config = db.execute('SELECT body FROM mapping_proposals WHERE tenant_id=? AND id=? AND status=?',
+                            (tenant, batch['proposal_id'], 'approved')).fetchone()
+        body = json.loads(config['body']) if config else {}
+        plan = body.get('extra_plan')
+        if not plan:
+            continue
+        # The approved standard date mapping also controls the additional metrics.
+        date_col = next((m['column'] for m in body['mappings']
+                         if m['target'] == 'business_date'), None)
+        key = digest([plan, date_col])
+        if key not in plans:
+            plan['date_field'] = 'f'+str(date_col) if date_col else None
+            if date_col:
+                for field in plan['fields']:
+                    if field['column'] == date_col:
+                        field['kind'] = 'date'
+            plans[key] = (IndustryPlan.model_validate(plan), [])
+        schema, records = plans[key]
+        if (start or end) and not schema.date_field:
+            continue
+        for row in json.loads(batch['records']):
+            values = row['values']
+            raw = [''] * max(f.column for f in schema.fields)
+            for field in schema.fields:
+                raw[field.column-1] = (values.get('business_date') if field.id == schema.date_field
+                                       else values.get('extra_'+field.id,'')) or ''
+            records.append({'values':raw})
+    results = []
+    for key, (plan, records) in plans.items():
+        if records:
+            result = calculate(plan, records, start, end)
+            if result['row_count']:
+                results.append(dict(industry=plan.industry, key=key, **result))
+    return results

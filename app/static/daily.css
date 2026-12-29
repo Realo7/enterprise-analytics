@@ -40,3 +40,14 @@ dialog.layoutEditor{background:#102439;color:#e2f2fc;border:1px solid #365571;bo
 .layoutEditor select,.layoutEditor input{background:#19364c;color:#fff;border:1px solid #456782;padding:8px;border-radius:6px}
 
 #teamSummary .lateNotice{color:#ffc874}
+
+#dashboardPanel .editableGrid{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto;grid-auto-rows:auto;flex:none;--cols:3}
+#dashboardPanel .editableGrid .screenChart{grid-column:span min(var(--cols),var(--span));min-width:0}
+#dashboardPanel .editableGrid .chartPlot{height:var(--plot);min-height:var(--plot)}
+.editableGrid canvas[tabindex]{cursor:zoom-in}
+.gridEdit{margin:8px 0;align-self:flex-start}
+.chartDialog table{color:#142c44;background:white}
+@media(max-width:1100px){#dashboardPanel .editableGrid{grid-template-columns:repeat(2,minmax(0,1fr));--cols:2}}
+@media(max-width:720px){#dashboardPanel .editableGrid{grid-template-columns:minmax(0,1fr);--cols:1}}
+
+.screenMode .screenMetric.largeChange small:last-child{color:#ffbe74;display:block;margin-top:7px}

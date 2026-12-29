@@ -43,6 +43,7 @@ class Proposal(BaseModel):
     amount_unit: Literal['元', '万元'] = '元'
     preparation_id: str | None = None
     record_count_only: bool = False
+    recommendation: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 class Approval(BaseModel):
@@ -97,6 +98,32 @@ def install_workflow(api, root, member):
         if not row or (user['role'] != 'owner' and row['uploader_id'] != user['id']):
             raise HTTPException(404, '记录不存在')
         return row
+
+    def recommend(db, row, fields, document=None):
+        from app.industry import structure, local_plan, digest
+        if document:
+            records = document['records']
+        else:
+            stored = db.execute('SELECT records FROM batch_payloads WHERE tenant_id=? AND batch_id=?',
+                                (row['tenant_id'], row['id'])).fetchone()
+            if not stored:
+                raise HTTPException(409, '旧预览缺少明细，请重新上传')
+            records = json.loads(stored['records'])
+        plan = local_plan(structure({'fields': fields}, records)).model_dump()
+        return {'plan': plan, 'hash': digest(plan)}
+
+    @api.get('/api/v1/imports/{id_}/recommendation')
+    def recommendation(id_: str, preparation_id: str | None = None, user=Depends(member)):
+        with connect(root) as db:
+            row = batch(db, id_, user)
+            if preparation_id:
+                doc = db.execute("""SELECT body FROM document_reviews WHERE tenant_id=? AND batch_id=?
+                    AND id=? AND status IN ('draft','approved')""", (user['tenant_id'], id_, preparation_id)).fetchone()
+                if not doc:
+                    raise HTTPException(404, '解析版本不存在')
+                body = json.loads(doc['body'])
+                return recommend(db, row, body['fields'], body)
+            return recommend(db, row, json.loads(row['preview'])['fields'])
 
     @api.post('/api/v1/imports/{id_}/ai-mapping')
     def ai_mapping(id_: str, body: AIConsent, user=Depends(member)):
@@ -164,6 +191,18 @@ def install_workflow(api, root, member):
             payload['fallback_day'] = payload['fallback_day'] or now().date().isoformat()
             if not body.record_count_only:
                 payload.pop('record_count_only')
+            expected = payload.pop('recommendation')
+            if expected:
+                suggestion = recommend(db, row, fields, document if preparation else None)
+                if suggestion['hash'] != expected:
+                    raise HTTPException(409, '行业建议有变化，请刷新后重新提交')
+                plan = suggestion['plan']
+                payload['industry'] = plan['industry']
+                if body.record_count_only and len(plan['metrics']) > 1:
+                    used = {m[k] for m in plan['metrics'] for k in ('numerator','group_by')}
+                    if any(m.target and 'f'+str(m.column) in used for m in body.mappings):
+                        raise HTTPException(422, '行业指标列已用于标准映射，请取消行业建议或清除冲突映射')
+                    payload['extra_plan'] = plan
             payload['source_fields'] = fields
             if preparation:
                 payload['preparation_hash']=preparation['content_hash']
@@ -313,6 +352,12 @@ def install_workflow(api, root, member):
         proposal_config = json.loads(proposal['body'])
         mapping = proposal_config['mappings']
         multiplier = Decimal(10000) if proposal_config.get('amount_unit') == '万元' else Decimal(1)
+        from app.industry import decimal as parse_number
+        extra = proposal_config.get('extra_plan')
+        sources = {}
+        if extra:
+            refs = {m[k] for m in extra['metrics'] for k in ('numerator','group_by')}
+            sources = {f['column']: f for f in extra['fields'] if f['id'] in refs}
         normalized = []
         errors = []
         previous_rows = active_batches(db, user['tenant_id'], body.dataset)
@@ -366,6 +411,11 @@ def install_workflow(api, root, member):
                         errors.append({'row': row['source_row'], 'reason': '业务日期无效'})
                     else:
                         values[m['target']] = parsed.isoformat()
+            for column, field in sources.items():
+                raw = str(row['values'][column-1]).strip() if column <= len(row['values']) else ''
+                if field['kind'] == 'number' and raw and ('%' in raw or parse_number(raw) is None):
+                    errors.append({'row': row['source_row'], 'column': column, 'reason': '行业合计列含无效数值'})
+                values['extra_' + field['id']] = raw
             if body.business_key_fields:
                 key = tuple(values.get(field) for field in body.business_key_fields)
                 if any(value in (None, '') for value in key):
@@ -380,6 +430,9 @@ def install_workflow(api, root, member):
                     continue
                 seen_keys[key] = values
             normalized.append({'source_row': row['source_row'], 'values': values})
+        if normalized and any(f['kind']=='number' and not any(r['values']['extra_'+f['id']] for r in normalized)
+                              for f in sources.values()):
+            raise HTTPException(422, '已审批行业指标整列为空，请核对后重新提交')
         if errors:
             raise HTTPException(422, {'message': '存在无效字段或业务键冲突，未入库', 'errors': errors[:30]})
         if not normalized and not skipped_duplicates:
@@ -431,6 +484,9 @@ def install_workflow(api, root, member):
             if profile != 'all':
                 from app.analytics import dashboard_facts
                 result = dashboard_facts(rows, start, end, material, profile)
-                result['latest'] = rows[-1]['batch_id'] if rows else None
+                if profile == 'auto':
+                    from app.industry import mapping_results
+                    result['recommendations'] = mapping_results(db, user['tenant_id'], rows, start, end)
+                result['latest'] = latest_batch(dataset, user)['latest']
                 return result
             return summarize(rows, start, end, material=material)

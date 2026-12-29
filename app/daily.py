@@ -134,6 +134,7 @@ def aggregate_modes(result):
 
 
 def dashboard_scope(result, team, person):
+    result['seen_fingerprint'] = result['fingerprint']
     groups = result['groups']
     result['teams'] = [{'id': g['id'], 'name': g['name']} for g in groups]
     selected = [g for g in groups if not team or g['id'] == team]

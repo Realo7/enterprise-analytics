@@ -150,30 +150,63 @@ def summarize(rows, start=None, end=None, material=None, *, include_undated_empl
     return result
 
 
-def dashboard_facts(rows, start=None, end=None, material=None, profile='auto'):
-    """Select a business view without mixing unrelated imported records."""
+def matches_profile(record, kind):
     production_keys = {'inbound_quantity', 'outbound_quantity', 'loss_quantity', 'loss_rate'}
     sales_keys = {'order_amount', 'received_amount'}
+    if kind == 'generic':
+        return not ({'purchase_amount'} | production_keys | sales_keys).intersection(record['values'])
+    if 'purchase_amount' in record['values']:
+        return kind=='purchase'
+    if kind=='purchase':
+        return False
+    keys = production_keys if kind == 'production' else sales_keys
+    return bool(keys.intersection(record['values']))
+
+
+def comparisons(rows, profile, start, end, material, current):
+    first, last = period(start, end)
+    if not first or not last or first.year < 12:
+        return {}
+    def prior(day):
+        return day.replace(year=day.year-1, day=min(day.day, calendar.monthrange(day.year-1, day.month)[1]))
+
+    def metrics(lo, hi):
+        if profile == 'purchase':
+            from app.purchases import purchase_summary
+            p = purchase_summary(rows, lo.isoformat(), hi.isoformat())
+            return {'amount':p['total']} if p['count'] else {}
+        data = summarize(rows, lo.isoformat(), hi.isoformat(), material)
+        if not data['metrics']['records']:
+            return {}
+        return data['production']['metrics'] if profile=='production' else data['metrics']
+
+    def compare(old):
+        result = {}
+        for key in ('records','received_amount','order_amount','avg_loss_rate','amount'):
+            if current.get(key) is None or old.get(key) is None:
+                continue
+            value, base = Decimal(str(current[key])), Decimal(str(old[key]))
+            if base:
+                result[key] = format(100*(value-base)/abs(base), '.2f')
+        return result
+
+    return {'环比':compare(metrics(first-(last-first)-timedelta(days=1), first-timedelta(days=1))),
+            '同比':compare(metrics(prior(first),prior(last)))}
+
+
+def dashboard_facts(rows, start=None, end=None, material=None, profile='auto'):
+    """Select a business view without mixing unrelated imported records."""
     decoded = [(dict(batch), json.loads(batch['records'])) for batch in rows]
-    def matches(record, kind):
-        if kind == 'generic':
-            return not ({'purchase_amount'} | production_keys | sales_keys).intersection(record['values'])
-        if 'purchase_amount' in record['values']:
-            return kind=='purchase'
-        if kind=='purchase':
-            return False
-        keys = production_keys if kind == 'production' else sales_keys
-        return bool(keys.intersection(record['values']))
     available = [kind for kind in ('sales', 'production','purchase','generic')
-                 if any(matches(record, kind) for _, records in decoded for record in records)]
+                 if any(matches_profile(record, kind) for _, records in decoded for record in records)]
     selected = profile
     if selected == 'auto':
         selected = next((kind for _, records in reversed(decoded)
                          for kind in ('purchase','production', 'sales')
-                         if any(matches(record, kind) for record in records)), 'generic')
+                         if any(matches_profile(record, kind) for record in records)), 'generic')
     scoped = []
     for batch, records in decoded:
-        selected_records = [record for record in records if matches(record, selected)]
+        selected_records = [record for record in records if matches_profile(record, selected)]
         if selected_records:
             batch['records'] = json.dumps(selected_records)
             scoped.append(batch)
@@ -182,10 +215,16 @@ def dashboard_facts(rows, start=None, end=None, material=None, profile='auto'):
     if selected=='purchase':
         from app.purchases import purchase_summary
         result['purchase']=purchase_summary(scoped,start,end)
+    if start and end and selected != 'generic':
+        current = result['production']['metrics'] if selected == 'production' else result['metrics']
+        if selected == 'purchase':
+            current = {'amount':result['purchase']['total']} if result['purchase']['count'] else {}
+        result['comparisons'] = comparisons(scoped, selected, start, end,
+                                            material if selected == 'production' else None, current)
     if profile == 'auto' and selected != 'generic' and 'generic' in available:
         generic = []
         for batch, records in decoded:
-            extra = [record for record in records if matches(record, 'generic')]
+            extra = [record for record in records if matches_profile(record, 'generic')]
             if extra:
                 generic.append({**batch, 'records': json.dumps(extra)})
         result['generic_summary'] = summarize(generic, start, end)

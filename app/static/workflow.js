@@ -15,7 +15,49 @@ mappingActions.className='mappingActions';
 mappingActions.append(aiButton,proposeButton);
 workflowControls.append(mappingStatus,notes,unitLabel,mappingActions);
 $('resultPanel').insertBefore(workflowControls,$('samples').previousElementSibling);
-let mappingVersion=0;
+let mappingVersion=0,recommendation=null;
+const recommendationInfo=document.createElement('div');
+const includeExtra=document.createElement('input');includeExtra.type='checkbox';
+workflowControls.insertBefore(recommendationInfo,notes);
+const supported=new Set(['calls','orders','inputs','output','done','pending','stock','order_amount','received_amount','purchase_amount','loss_rate','inbound_quantity','outbound_quantity','loss_quantity']);
+function planSummary(plan){
+  return plan.metrics.map(m=>{
+    const ref=plan.fields.find(f=>f.id===(m.numerator||m.group_by));
+    return ref?ref.label+' → '+m.label+(m.group_by?'（分类对比）':'') :m.label;
+  }).join('、');
+}
+function showRecommendation(){
+  recommendationInfo.replaceChildren();
+  if(!recommendation)return;
+  const {plan}=recommendation;
+  const controls=[...$('fields').querySelectorAll('select')];
+  const standard=controls.filter(el=>supported.has(el.value));
+  const label=document.createElement('label');
+  label.append('行业建议 · '+plan.industry+'　');
+  const used=controls.filter(el=>el.value).map(el=>'f'+el.dataset.column);
+  const conflict=plan.metrics.some(m=>used.includes(m.group_by)||used.includes(m.numerator));
+  if(!standard.length&&plan.metrics.length>1&&!conflict){
+    label.append(includeExtra,' 同时审批 '+planSummary(plan)+'。仅汇总单位一致的明细。');
+  }else{
+    label.append(standard.length?'按标准字段生成大屏 · '+standard.map(el=>fieldLabels[el.value]).join('、'):'生成记录数与批次图');
+  }
+  recommendationInfo.append(label);
+}
+async function loadRecommendation(version){
+  const query=currentPreparation?'?'+new URLSearchParams({preparation_id:currentPreparation}):'';
+  try{
+    const data=await request('/imports/'+currentImport+'/recommendation'+query);
+    if(version!==mappingVersion)return;
+    recommendation=data;
+    const date=data.plan.fields.find(f=>f.id===data.plan.date_field);
+    const controls=[...$('fields').querySelectorAll('select')];
+    const input=controls.find(el=>Number(el.dataset.column)===date?.column);
+    if(input&&!input.value&&!controls.some(el=>el.value==='business_date')){
+      input.value='business_date';input.closest('tr').lastElementChild.textContent='本地建议';
+    }
+    showRecommendation();
+  }catch{if(version===mappingVersion)recommendationInfo.textContent='行业建议暂不可用，可继续标准映射。';}
+}
 function purchaseDefaults(fields){
   if(!fields.some(f=>/进货单价|采购单价|采购金额|进货金额/.test(f.source_name)))return {};
   const aliases={'商品名称':'material_name','物料名称':'material_name','规格型号':'specification','单位':'unit',
@@ -54,7 +96,7 @@ document.addEventListener('sessionReset',()=>{
   uploadUnit.selectedIndex=0;uploadDay.value=uploadDay.max=todayCN();reuseTemplate.checked=true;reuseTemplate.onchange();
 });
 function startMapping(data){
-  mappingVersion++;
+  mappingVersion++;includeExtra.disabled=false;recommendation=null;recommendationInfo.replaceChildren();includeExtra.checked=true;
   notes.value='';amountUnit.value=data.uploadUnit||'元';
   purchaseMap=purchaseDefaults(data.preview.fields);
   const blocked=!!data.preview.document_candidate&&!currentPreparation;
@@ -70,11 +112,11 @@ function startMapping(data){
     if(purchaseMap[select.dataset.column])select.value=purchaseMap[select.dataset.column];
     const status=select.closest('tr').lastElementChild;
     status.textContent=select.value?'预匹配':'未匹配';
-    select.onchange=()=>{status.textContent=select.value?'手动调整':'不使用';};
+    select.onchange=()=>{showRecommendation();status.textContent=select.value?'手动调整':'不使用';};
   }
 }
 function lockMapping(lock){
-  for(const control of [aiButton,proposeButton,amountUnit,notes,...$('fields').querySelectorAll('select')])control.disabled=lock;
+  for(const control of [includeExtra,aiButton,proposeButton,amountUnit,notes,...$('fields').querySelectorAll('select')])control.disabled=lock;
 }
 function clearMapping(){
   mappingVersion++;currentImport=null;currentPreparation=null;
@@ -87,14 +129,15 @@ proposeButton.onclick=async()=>{
   const version=mappingVersion;
   const mappings=[...$('fields').querySelectorAll('select')].map(el=>({column:Number(el.dataset.column),target:el.value||null}));
   const targets=mappings.map(m=>m.target).filter(Boolean);
-  const supported=new Set(['calls','orders','inputs','output','done','pending','stock','order_amount','received_amount','purchase_amount','loss_rate','inbound_quantity','outbound_quantity','loss_quantity']);
+
   const recordCountOnly=!targets.some(target=>supported.has(target));
-  if(recordCountOnly && !confirm('本表没有已确认的金额、数量或损耗指标。是否先提交审批，生成基础记录数与批次图表？未映射字段仅保留在原文件中，可在AI行业分析中另行确认业务指标。'))return;
+  const extra=recordCountOnly&&includeExtra.isConnected&&includeExtra.checked&&recommendation?.plan.metrics.length>1;
+  if(recordCountOnly && !extra && !confirm('本表没有已确认的金额、数量或损耗指标。是否先提交审批，生成基础记录数与批次图表？未映射字段仅保留在原文件中，可在AI行业分析中另行确认业务指标。'))return;
   if(new Set(targets).size!==targets.length){mappingStatus.textContent='多个表头对应同一个标准字段，请调整后再提交。';return;}
   lockMapping(true);mappingStatus.textContent='正在提交审批…';
   try{
     await request(`/imports/${currentImport}/mapping-proposals`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-      mappings,notes:notes.value.trim()||'无补充说明',amount_unit:amountUnit.value,fallback_day:uploadDay.value||todayCN(),preparation_id:currentPreparation,record_count_only:recordCountOnly
+      recommendation:(!recordCountOnly||extra)?recommendation?.hash:undefined,mappings,notes:notes.value.trim()||'无补充说明',amount_unit:amountUnit.value,fallback_day:uploadDay.value||todayCN(),preparation_id:currentPreparation,record_count_only:recordCountOnly
     })});
     if(version!==mappingVersion)return;
     proposeButton.textContent='等待老板审批';
@@ -105,6 +148,7 @@ proposeButton.onclick=async()=>{
 };
 async function suggestMapping(){
   const version=mappingVersion;
+  const pending=loadRecommendation(version);
   lockMapping(true);mappingStatus.textContent='DeepSeek 正在识别字段，请稍候…';
   try{
     const result=await request(`/imports/${currentImport}/ai-mapping`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({send_field_names:true,preparation_id:currentPreparation})});
@@ -128,8 +172,11 @@ async function suggestMapping(){
     mappingStatus.textContent=(result.local_columns?.length?`本地规则补齐 ${result.local_columns.length} 列。`:'')+`已匹配 ${count} / ${controls.length} 列，核对后点击提交即可。`;
   }catch(e){
     if(version===mappingVersion)aiButton.hidden=false;
-    if(version===mappingVersion)mappingStatus.textContent=e.message+'。可重试或手动选择字段后提交。';
-  }finally{if(version===mappingVersion)lockMapping(false);}
+    if(version===mappingVersion)mappingStatus.textContent=e.message+'。已保留本地表头预匹配，可核对后提交。';
+  }finally{
+    await pending;
+    if(version===mappingVersion){showRecommendation();lockMapping(false);}
+  }
 }
 aiButton.onclick=suggestMapping;
 const reviewButton = document.createElement('button'); reviewButton.textContent = '字段审批';
@@ -164,10 +211,12 @@ reviewButton.onclick = async () => {
       article.append(text);
       if(item.body.fallback_day)article.append(element('p','缺失日期的日报使用 '+item.body.fallback_day,'muted'));
       if(item.body.template_id)text.textContent='已按企业模板自动入库 · 原表金额单位 '+item.body.amount_unit;
-      if(item.body.record_count_only)article.append(element('p','基础大屏仅统计已确认的记录数，未定义的金额和业务指标不计算。','notice'));
+      if(item.body.industry)article.append(element('p','行业建议 · '+item.body.industry,'notice'));
+      if(item.body.extra_plan)article.append(element('p','一并审批并复用 · '+planSummary(item.body.extra_plan),'notice'));
+      else if(item.body.record_count_only)article.append(element('p','基础大屏仅统计已确认的记录数，未定义的金额和业务指标不计算。','notice'));
       for (const mapping of item.body.mappings) {
         const p = document.createElement('p'); const field = item.body.source_fields.find(f => f.column === mapping.column);
-        p.textContent = `${field?.source_name || mapping.column} → ${fieldLabels[mapping.target] || '不使用'}`; article.append(p);
+        p.textContent = `${field?.source_name || mapping.column} → ${fieldLabels[mapping.target] || (item.body.extra_plan?.metrics.some(m=>[m.group_by,m.numerator].includes('f'+mapping.column))?'行业指标':'不使用')}`; article.append(p);
       }
       reviewPanel.append(article);
       if(item.status==='returned'){

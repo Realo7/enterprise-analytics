@@ -1,7 +1,7 @@
 import json
 from typing import Literal
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.database import connect
@@ -65,6 +65,20 @@ def read_layout(db, tenant, dataset, profile):
     return {'dataset': dataset, 'version': row['version'] if row else 0,
             'cards': cards, 'options': options, 'profile': profile}
 
+class Chart(BaseModel):
+    name: str = Field(min_length=1, max_length=400)
+    kind: Literal['auto','line','bar','pie']
+    width: Literal[1,2,3]
+    height: Literal[220,320,420]
+
+
+class Grid(BaseModel):
+    dataset: str = Field(pattern=r'^[\w-]{1,60}$')
+    scope: str = Field(pattern=r'^(sales|production|purchase|generic|industry|team|extra-[0-9a-f]{64})$')
+    version: int = Field(ge=0)
+    charts: list[Chart] = Field(max_length=100)
+
+
 def install_dashboard(api, root, member):
     def owner(user):
         if user['role'] != 'owner':
@@ -97,3 +111,61 @@ def install_dashboard(api, root, member):
             db.execute('INSERT INTO dashboard_layouts VALUES(?,?,?,?) ON CONFLICT(tenant_id,dataset) DO UPDATE SET version=excluded.version,layout=excluded.layout',
                        (user['tenant_id'], key, version+1, json.dumps([card.model_dump(exclude_defaults=True) for card in body.cards], ensure_ascii=False)))
         return {'version': version+1, 'cards': [card.model_dump(exclude_defaults=True) for card in body.cards]}
+
+
+    @api.get('/api/v1/dashboard/charts')
+    def get_charts(dataset: str = 'default', user=Depends(member)):
+        owner(user)
+        with connect(root) as db:
+            prefix = 'charts:' + dataset + ':'
+            rows = db.execute('SELECT * FROM dashboard_layouts WHERE tenant_id=? AND substr(dataset,1,?)=?',
+                              (user['tenant_id'],len(prefix),prefix)).fetchall()
+            return {r['dataset'][len(prefix):]: dict(version=r['version'], charts=json.loads(r['layout'])) for r in rows}
+
+    @api.put('/api/v1/dashboard/charts')
+    def save_charts(body: Grid, user=Depends(member)):
+        owner(user)
+        key = 'charts:' + body.dataset + ':' + body.scope
+        if len(set(c.name for c in body.charts)) != len(body.charts):
+            raise HTTPException(422, '图表名称重复')
+        with connect(root) as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT version FROM dashboard_layouts WHERE tenant_id=? AND dataset=?',
+                             (user['tenant_id'],key)).fetchone()
+            if body.version != (row[0] if row else 0):
+                raise HTTPException(409, '图表已由其他窗口修改，请刷新后再编辑')
+            db.execute('INSERT INTO dashboard_layouts VALUES(?,?,?,?) ON CONFLICT(tenant_id,dataset) DO UPDATE SET version=excluded.version,layout=excluded.layout',
+                       (user['tenant_id'],key,body.version+1,json.dumps([c.model_dump() for c in body.charts])))
+        return dict(version=body.version+1,charts=body.charts)
+
+
+    @api.get('/api/v1/dashboard/rows')
+    def source_rows(profile: Literal['sales','production','generic','purchase'], dataset: str = 'default',
+                    start: str | None = None, end: str | None = None, material: str | None = None,
+                    offset: int = Query(0, ge=0), user=Depends(member)):
+        from app.analytics import active_batches, matches_profile, business_date, period
+        owner(user)
+        first, last = period(start,end)
+        with connect(root) as db:
+            rows = active_batches(db,user['tenant_id'],dataset)
+        items = []
+        for batch in rows:
+            for record in json.loads(batch['records']):
+                if not matches_profile(record, profile):
+                    continue
+                values = record['values']
+                day = business_date(values.get('business_date'))
+                if (first and (not day or day<first)) or (last and (not day or day>last)):
+                    continue
+                if profile=='production' and material and values.get('material_name')!=material:
+                    continue
+                if offset:
+                    offset -= 1
+                    continue
+                if len(items)==50:
+                    return dict(items=items, more=True)
+                allowed = ('business_date','employee_name','material_name','received_amount','order_amount',
+                           'purchase_amount','loss_rate','loss_quantity','inbound_quantity','outbound_quantity')
+                items.append(dict(batch=batch['batch_id'][:8], row=record['source_row'],
+                                  values={k:values[k] for k in allowed if k in values}))
+        return dict(items=items, more=False)

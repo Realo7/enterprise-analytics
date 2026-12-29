@@ -160,3 +160,25 @@ def test_facts_compare_equal_period_and_year_preserve_zero():
     assert amount['previous']=='0.00' and amount['change_pct'] is None
     assert amount['year_change_pct']=='50.00'
     assert pack['current']['metrics']['order_amount'] is None
+
+
+def test_chart_scope_details_and_comparisons(client):
+    owner, employee, other = (auth(client, u) for u in ('owner','employee','other'))
+    root = '/api/v1/dashboard/'
+    chart = dict(name='销售 #1',width=2,height=320,kind='bar')
+    config = dict(dataset='default', scope='sales', charts=[chart], version=0)
+    assert client.put(root+'charts',headers=employee,json=config).status_code==403
+    assert client.put(root+'charts',headers=owner,json=config).status_code==200
+    assert client.put(root+'charts',headers=owner,json=config).status_code==409
+    assert client.get(root+'charts',headers=other).json()=={}
+    assert client.get(root+'charts',headers=owner).json()['sales']['charts']==[chart]
+    intake(client,owner,CSV+'\nyear,A,2025-11-08,120')[0].raise_for_status()
+    args = dict(profile='auto',start='2026-11-02',end='2026-11-08')
+    data=client.get(root+'summary',headers=owner,params=args).json()
+    assert data['comparisons']['环比']['received_amount']=='50.00'
+    assert data['comparisons']['同比']['received_amount']=='25.00'
+    args['profile']='sales'
+    assert client.get(root+'rows',headers=employee,params=args).status_code==403
+    assert client.get(root+'rows',headers=other,params=args).json()['items']==[]
+    rows=client.get(root+'rows',headers=owner,params=args).json()['items']
+    assert len(rows)==1 and rows[0]['values']['received_amount']=='150.00'
