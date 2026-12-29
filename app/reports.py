@@ -194,6 +194,11 @@ def install_reports(api, root, member):
                 run_schedules(root)
             except Exception:
                 logging.getLogger(__name__).warning('自动报告任务暂未完成，将在下一次检查时重试')
+            try:
+                from app.wecom import run_reminders
+                run_reminders(root)
+            except Exception:
+                logging.getLogger(__name__).warning('团队提醒任务未完成，请检查站内记录')
             stop.wait(60)
     @asynccontextmanager
     async def lifespan(app):

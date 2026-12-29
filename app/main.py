@@ -34,6 +34,7 @@ def create_app(data_root: Path | None = None):
     async def headers(request, call_next):
         response = await call_next(request)
         response.headers['Cache-Control'] = 'no-store'
+        response.headers['Referrer-Policy'] = 'no-referrer'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; object-src 'none'"
         return response
@@ -175,6 +176,8 @@ def create_app(data_root: Path | None = None):
     install_team_reports(api, root, member)
     from app.documents import install_documents
     install_documents(api, root, member)
+    from app.wecom import install_wecom
+    install_wecom(api, root, member, sessions)
     from app.reports import install_reports
     install_reports(api, root, member)
     from app.dashboard import install_dashboard
@@ -186,6 +189,7 @@ def create_app(data_root: Path | None = None):
     static = Path(__file__).parent / 'static'
     api.mount('/static', StaticFiles(directory=static), name='static')
 
+    @api.get('/wecom/callback')
     @api.get('/')
     def index():
         return FileResponse(static / 'index.html')

@@ -5,6 +5,7 @@
     if(!response.ok)throw new Error('reload unavailable');
     return response.json();
   }
+  if(typeof window!=='undefined'&&window.wecomCallback)return;
   let initial;
   try {initial=await status();} catch {return;}
   let baseline=initial.ready ? `${initial.backend}:${initial.frontend}` : null;
