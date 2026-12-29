@@ -2,7 +2,7 @@
 import hashlib
 from pathlib import Path
 
-VERSION = '0.9.2'
+VERSION = '0.9.3'
 
 
 def source_identity():

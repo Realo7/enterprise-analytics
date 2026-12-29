@@ -3,6 +3,9 @@ document.querySelector('nav').append(reportButton);
 const reportPanel = element('section'); reportPanel.id='reportPanel'; reportPanel.hidden=true;
 $('workspace').append(reportPanel);
 reportPanel.append(element('h2','经营报告'));
+const teamReportPanel=element('section');teamReportPanel.id='teamReportPanel';
+reportPanel.append(teamReportPanel,element('h3','其他入库表格报告'),
+  element('p','以下统计排除已转团队日报的批次，自动周月报设置仅适用于本区域。','muted'));
 const controls = element('div', undefined, 'periodFilter');
 const reportStart = document.createElement('input'); reportStart.type='date';
 const reportEnd = document.createElement('input'); reportEnd.type='date';
@@ -68,7 +71,7 @@ async function loadReportHistory() {
 reportButton.onclick=async()=>{
   if (currentUser?.role!=='owner') return message('仅老板可查看经营报告');
   view('reportPanel'); reviewPanel.hidden=true;
-  try { await loadReportHistory(); } catch(e) { message(e.message); }
+  try { await Promise.all([loadReportHistory(),loadTeamHistory()]); } catch(e) { message(e.message); }
 };
 reloadReports.onclick=()=>loadReportHistory().catch(e=>message(e.message));
 const scheduleButton=element('button','设置自动周报/月报'); controls.append(scheduleButton);
