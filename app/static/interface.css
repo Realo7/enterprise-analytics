@@ -1,0 +1,273 @@
+/* Shared surfaces and native system typography */
+:root{
+  --accent:#066bdc;--tint:#e9f3ff;--ink:#1d1d21;--secondary:#656571;
+  --rule:#e4e5eb;--canvas:#f5f5f7;--sidebar:232px;
+  --shadow:0 1px 2px #1c28320a,0 4px 18px #26364704;
+  font:15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  color:var(--ink);background:var(--canvas);font-synthesis:weight;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0}
+h1,h2,h3,h4,p{margin:0}
+h1,h2{letter-spacing:-.035em;line-height:1.24;font-weight:650}
+h2{font-size:clamp(23px,2vw,29px);margin-bottom:16px}
+h3{font-size:17px;margin:25px 0 12px}
+h4{margin:14px 0 8px}
+p{line-height:1.7;margin:10px 0;overflow-wrap:anywhere}
+small,.muted,footer{font-size:13px;color:var(--secondary)}
+label{display:block;font-size:14px;font-weight:500;min-width:0}
+input,select,textarea,button{font:inherit;color:inherit;max-width:100%;border-radius:10px;min-height:39px}
+input:not([type=checkbox]),select,textarea{border:1px solid #d4d5dc;padding:9px 12px;background:white;min-width:0}
+input:not([type=checkbox]),textarea{display:block;margin:7px 0 14px;width:min(100%,340px)}
+textarea{resize:vertical;width:100%}
+input::placeholder,textarea::placeholder{color:#82828b}
+input[type=checkbox]{accent-color:var(--accent);width:17px;height:17px;min-height:0;vertical-align:middle;margin:0 7px 0 0}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;font-size:14px;font-weight:500;
+  padding:8px 16px;color:var(--accent);border:1px solid transparent;background:#eef3fa;
+  transition:background .16s,box-shadow .16s,transform .14s}
+button:hover{background:#e0ebfa}
+button:active:not(:disabled){transform:scale(.98)}
+button:disabled{opacity:.52;cursor:default}
+button.primary{color:#fff;background:var(--accent);font-weight:600}
+button.primary:hover{background:#0076ec}
+:focus-visible,#dropzone:focus-within{outline:3px solid #007aff70;outline-offset:3px}
+::selection{background:#cfe5ff;color:#111}
+nav svg,header svg,.symbol svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.75;flex:none;display:block;pointer-events:none}
+.tableWrap{overflow:auto}
+table{border-collapse:collapse;font-size:14px;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:13px 15px;white-space:nowrap;border-bottom:1px solid var(--rule)}
+th{font-size:13px;font-weight:550;background:#f6f6f8;color:#565660}
+td input,td select{margin:0}
+article{padding:16px 0;border-bottom:1px solid var(--rule)}
+article:last-child{border-bottom:none}
+summary{cursor:pointer}
+.notice,.mappingStatus,.dailyProgress,#modelSettingsState,.documentSummary{border-radius:12px;padding:14px 16px;background:var(--tint);color:#204e84;font-size:14px}
+.notice{white-space:pre-line;background:#fff5df;color:#805019}
+.notice:empty,#status:empty,.dailyFeedback:empty{display:none}
+#status{white-space:pre-line;font-size:14px;color:#924110;overflow-wrap:anywhere}
+
+/* Sign-in */
+body:has(#workspace[hidden]){background:#edf4ff url('/static/tide.svg') center/100% 100% no-repeat;min-height:100dvh}
+body:has(#workspace[hidden]) :is(aside,header){display:none}
+body:has(#workspace[hidden]) main{margin:0;min-height:100dvh;padding:24px 18px;display:flex;flex-direction:column;align-items:center;justify-content:center}
+#loginPanel{
+  width:min(100%,420px);padding:44px 40px 31px;border:1px solid #ffffffed;text-align:center;
+  border-radius:32px;background:#ffffffc9;box-shadow:0 28px 75px -24px #24519a47,0 3px 10px #3d5b940d,inset 0 0 0 1px #fff8;
+  -webkit-backdrop-filter:blur(32px) saturate(135%);backdrop-filter:blur(32px) saturate(135%);
+}
+.appMark{width:76px;height:76px;display:block;margin:0 auto 23px;filter:drop-shadow(0 7px 9px #0064ee26)}
+#loginTitle{font-size:30px}
+#loginPanel p{color:#646877;font-size:15px;margin:7px 0 29px}
+.credentials{border:1px solid #ccd2dd;border-radius:15px;overflow:hidden;background:#ffffffc9}
+.credentials label{display:flex;align-items:center;padding:0 15px;gap:12px;color:#717886}
+.credentials label+label{border-top:1px solid #dbdee6}
+.credentials:focus-within{border-color:#1380ef;box-shadow:0 0 0 3px #007aff22}
+.credentials label:focus-within{color:var(--accent);background:#fff}
+.credentials input:not([type=checkbox]){width:100%;padding:0;height:52px;font-size:16px;font-weight:400;background:transparent;color:var(--ink);margin:0;border:none;outline:none;border-radius:0}
+#loginForm button{width:100%;height:47px;border-radius:13px;margin:21px 0 25px;font-size:16px}
+#loginPanel small{font-size:12px;color:#666b76}
+body:has(#workspace[hidden]) #status{background:#ffffffe6;padding:8px 18px;border-radius:16px;color:#ae3228;max-width:420px}
+
+/* Navigation */
+aside{position:fixed;inset:0 auto 0 0;display:flex;flex-direction:column;width:var(--sidebar);background:#ededf1;
+  border-right:1px solid #ddddE3;padding:0 15px;z-index:4;overflow:auto}
+.brand{display:flex;align-items:center;gap:11px;margin:29px 10px 31px;font-size:20px;line-height:1.25;font-weight:650}
+.brand img{width:42px;height:42px}
+.brand small{display:block;font-size:12px;font-weight:400;margin-top:4px}
+nav{display:flex;flex-direction:column;gap:4px}
+#sidebar nav button{justify-content:flex-start;width:100%;background:none;color:#303138;text-align:left;
+  border:0;padding:11px 13px;gap:12px;font-size:15px;font-weight:450;border-radius:11px}
+#sidebar nav button svg{color:#096fdf}
+#sidebar nav button:hover{background:#00000009}
+#sidebar nav button[aria-current]{background:var(--accent);color:white;font-weight:600;box-shadow:0 2px 5px #006be620}
+#sidebar nav button[aria-current] svg{color:inherit}
+#navDashboard,#navDocuments{margin-top:16px}
+aside footer{margin-top:auto;padding:22px 13px 25px;font-size:12px}
+main{margin-left:var(--sidebar);min-width:0;padding:0 clamp(24px,4vw,72px) 48px}
+header{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:76px;margin:auto;max-width:1220px;font-size:14px}
+.crumb,.account{display:flex;align-items:center;gap:11px;color:var(--secondary)}
+.crumb strong{color:var(--ink);font-weight:550}
+.crumb span{font-size:19px;color:#9999a3}
+.account{font-size:13px;gap:8px;min-width:0}
+#avatar{display:grid;place-items:center;background:linear-gradient(#8ca1b8,#64758e);color:white;border-radius:50%;width:29px;height:29px;flex:none}
+#identity{max-width:30vw;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#logout{background:transparent;padding:6px 8px}
+#menuToggle{display:none}
+body:not(.screenMode) #workspace{max-width:1220px;margin:12px auto 0}
+body:not(.screenMode) #workspace>section{background:white;box-shadow:var(--shadow);border:1px solid #e8e8ee;border-radius:22px;
+  padding:clamp(20px,2.55vw,36px);margin:0 auto 24px;min-width:0;overflow-x:auto}
+body:not(.screenMode) #workspace:has(#uploadPanel:not([hidden])){max-width:960px}
+body:not(.screenMode):has(#uploadPanel:not([hidden])) header{max-width:960px}
+body:not(:has(#workspace[hidden])) #status:not(:empty){position:fixed;bottom:16px;left:50%;transform:translateX(-50%);margin:0;z-index:5;
+  padding:11px 21px;background:#26262bea;color:white;border-radius:17px;max-height:25vh;overflow:auto;
+  box-shadow:0 5px 24px #0002;width:max-content;max-width:90vw;backdrop-filter:blur(15px)}
+/* Spreadsheet import */
+.heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:22px}
+.heading h2{margin:0}
+.badge{font-size:12px;line-height:1.6;background:#edf5ff;color:#1166bc;border-radius:20px;padding:5px 11px}
+#dropzone{position:relative;display:flex;align-items:center;justify-content:center;flex-direction:column;
+  padding:24px 16px;gap:6px;border:1.5px dashed #9dbce9;border-radius:18px;cursor:pointer;text-align:center;
+  background:linear-gradient(135deg,#f6faff,#f0f6ff);color:var(--secondary);font-size:13px;transition:.2s}
+#dropzone:is(:hover,.dragging){background:#e9f3ff;border-color:var(--accent)}
+#dropzone.hasFile{background:#f1f8ff;border-style:solid}
+#dropzone input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%;margin:0}
+#dropzone input::file-selector-button{display:none}
+#fileName{font-size:18px;letter-spacing:-.02em;color:var(--ink);overflow-wrap:anywhere;max-width:100%}
+.folder{width:80px;height:66px;filter:drop-shadow(0 6px 6px #006eed1f);pointer-events:none}
+.chooseFile{background:white;color:var(--accent);font-size:14px;font-weight:550;border-radius:20px;
+  padding:7px 19px;box-shadow:0 1px 3px #263b6621,inset 0 0 0 1px #00000008;margin-top:8px}
+.options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:17px 22px;margin:23px 0}
+.options :is(input:not([type=checkbox]),select){width:100%;height:43px;margin:7px 0 0;background:#fafafc;font-weight:400}
+.importAction{border-top:1px solid var(--rule);padding-top:20px;display:grid;grid-template-columns:1fr auto;gap:13px;align-items:center}
+.importAction p{grid-column:1/-1;margin:0;line-height:1.6;font-size:12px}
+.importAction .primary{min-height:43px;padding:10px 24px;font-size:15px;border-radius:22px}
+.reuseOption{display:flex;align-items:center;gap:4px;font-weight:400;cursor:pointer}
+.reuseOption input{appearance:none;width:38px;height:23px;border-radius:13px;background:#b9bbc3;padding:3px;flex:none;cursor:pointer}
+.reuseOption input:checked{background:#28b95d}
+.reuseOption input:before{content:'';display:block;background:white;width:17px;height:17px;border-radius:50%;box-shadow:0 1px 3px #0003;transition:transform .18s}
+.reuseOption input:checked:before{transform:translateX(15px)}
+
+/* Data, daily reports and approvals */
+#workspace .periodFilter{gap:10px;align-items:end}
+.periodFilter input:not([type=checkbox]){margin-bottom:0;width:164px}
+.periodFilter select,.mappingControls label select{display:block;margin-top:7px}
+#history p{margin:0}
+#history button{border-bottom:1px solid var(--rule);border-radius:0;justify-content:space-between;background:white;
+  width:100%;padding:17px 6px;overflow-wrap:anywhere;text-align:left;color:var(--ink)}
+#history button:after{content:"›";color:#8a8b92;font-size:18px}
+#history button:hover{background:var(--canvas)}
+#teamReportPanel,.nextActions{background:#f5f8fe;border-color:#dce5f1}
+#teamReportPanel summary,.bridgeGrid strong,.nextActions h4{color:#17599a}
+#teamReportPanel h3:first-child{border-top:0;padding:0}
+#dailyPanel .dailyCards>div,#dailyPanel article .dailyCards>div{border-radius:15px;background:#f3f6fb;color:#545760}
+#dailyPanel .dailyCards b,#dailyPanel article .dailyCards b{color:#135faa;font-variant-numeric:tabular-nums}
+#dailyPanel input:not([type=checkbox]),#dailyPanel select{border:1px solid #d4d5dc;border-radius:10px;margin-bottom:0;width:auto}
+#dailyPanel progress{accent-color:var(--accent)}
+#dailyPanel .dailyBar:first-child{margin-top:0}
+#dailyPanel .dailyBar:first-child h2{margin-right:auto}
+#dailyPanel form input:not([type=checkbox]){width:100%}
+#dailyPanel input[type=checkbox]{padding:0;min-height:0;width:17px;margin:0 6px}
+#dailyPanel .dailyMissing{background:#fff6e6}
+.mappingControls>*{min-width:0}
+.mappingControls textarea{width:100%;margin:0}
+#resultPanel .tableWrap,#dailyPanel article,#reportPanel details{overflow:auto}
+#dashboardPanel .empty:not(.screenContent){text-align:center;padding:50px;color:var(--secondary)}
+/* A darker presentation surface keeps existing canvas series legible. */
+body.screenMode{color-scheme:dark;background:#101114;color:#f5f5f7;--rule:#3e4048;--secondary:#b4b6c0}
+body.screenMode main{padding:24px clamp(16px,3vw,54px) 44px;height:auto}
+body.screenMode #dashboardPanel{gap:18px;overflow:visible}
+body.screenMode #dashboardPanel>h2{color:#fafafa;font-size:29px;letter-spacing:-.025em;text-align:left;margin:0}
+body.screenMode #workspace .periodFilter{justify-content:flex-start;gap:10px;border-radius:17px;background:#1c1d21;border:1px solid #303137;padding:15px}
+body.screenMode :is(input:not([type=checkbox]),select,button){font-size:14px;border-radius:9px;background:#303137;color:#f4f5f8;border-color:#45464e}
+body.screenMode .periodFilter input:not([type=checkbox]){width:155px;margin-top:5px}
+body.screenMode button:hover{background:#41424a}
+body.screenMode button.primary{background:#0879ee;border-color:transparent}
+body.screenMode #teamSummary{color:#f1f2f6}
+body.screenMode #teamSummary details{background:#1c1d21;color:#e5e7ed;border-radius:13px;padding:14px}
+body.screenMode .screenChart,body.screenMode #workspace .screenMetric{
+  border:1px solid #303137;background:#1c1d21;border-radius:18px;padding:18px 20px;box-shadow:0 4px 12px #00000009}
+body.screenMode .screenChart h3{font-size:15px;font-weight:550;color:#eeeff3;border:none;padding:0}
+body.screenMode .screenMetric small,.screenExplanation,.screenTimestamp{color:#b4b6c0;font-size:13px}
+body.screenMode .screenMetric b{font:600 clamp(26px,2.25vw,40px)/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  font-variant-numeric:tabular-nums;letter-spacing:-.025em;color:#f5f5f7}
+body.screenMode .screenMetric:first-child b{color:#64b5ff}
+body.screenMode .screenMetrics{margin:0;gap:14px}
+body.screenMode #teamSummary h3{margin:8px 0 0}
+body.screenMode .screenContent{gap:16px}
+body.screenMode .gridEdit{justify-self:start;align-self:flex-start;margin:0;background:transparent;color:#69b9ff;border:0;padding:4px 0;min-height:28px}
+body.screenMode dialog.layoutEditor{color:#f5f5f7;border:1px solid #4d4e56;border-radius:22px;background:#25262bf5;backdrop-filter:blur(22px)}
+body.screenMode .chartDialog table{background:#202126;color:#f4f4f7}
+@media(max-width:860px){
+  :root{--sidebar:0px}
+  body:not(.showMenu) aside{display:none}
+  aside{inset:64px 14px auto;width:auto;max-height:calc(100dvh - 80px);padding:10px;background:#f7f8fbf7;
+    border:1px solid #fff;border-radius:20px;box-shadow:0 10px 40px #202a4650;backdrop-filter:blur(25px)}
+  .brand,footer{display:none}
+  #navDashboard,#navDocuments{margin-top:6px}
+  main{padding:0 16px 32px}
+  header{min-height:64px;gap:9px}
+  .account{margin-left:auto}
+  #menuToggle{display:flex;padding:9px;background:#e5ebf3}
+  body:not(.screenMode) #workspace{margin:4px auto 0}
+  .mappingControls{grid-template-columns:minmax(0,1fr)}
+  .periodFilter>label{min-width:0}
+  #dashboardPanel .periodFilter>label{flex:1 1 126px}
+  body.screenMode #dashboardPanel .periodFilter input:not([type=checkbox]){width:100%}
+}
+@media(max-width:560px){
+  .crumb{font-size:0;gap:0}
+  .crumb span,#avatar{display:none}
+  .crumb strong{font-size:15px}
+  body:not(.screenMode) #workspace>section{padding:18px;border-radius:18px}
+  .options,.importAction{grid-template-columns:minmax(0,1fr)}
+  .options{gap:12px;margin:18px 0}
+  .importAction{padding-top:16px;gap:16px}
+  .heading{gap:6px;margin-bottom:15px}
+  .badge{font-size:11px;padding:4px 8px}
+  #dropzone{padding:20px 10px}
+  #loginPanel{padding:36px 24px 26px;border-radius:26px}
+  #loginTitle{font-size:27px}
+  #workspace .periodFilter{align-items:center}
+  body.screenMode #workspace .screenMetrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  body.screenMode #workspace .screenMetric{padding:13px;min-width:0}
+  body.screenMode #workspace .screenMetric b{font-size:23px}
+  body.screenMode main{padding:16px 12px 32px}
+  .impactRow{grid-template-columns:86px minmax(20px,1fr) auto}
+  input:not([type=checkbox]),select,textarea{font-size:16px}
+  .layoutEditor .layoutRow{padding-bottom:10px;border-bottom:1px solid var(--rule)}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}
+
+/* Keep screen actions accessible without covering the chart grid. */
+.screenHeading,.screenActions{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+.screenHeading{justify-content:space-between;gap:14px}
+.screenHeading h2{margin:0;font-size:28px}
+body.screenMode .screenActions button{font-size:13px;min-height:36px;padding:7px 13px}
+body.screenMode #dashboardPanel .gridEdit{background:transparent;color:#78bcff;font-size:13px;padding:4px 1px}
+body.screenMode #dashboardPanel .gridEdit:hover{color:white}
+body.screenMode #teamSummary>div+div{gap:14px}
+body.screenMode #workspace .periodFilter{padding:13px 16px}
+body.screenMode #workspace .periodFilter label{color:#c5c5ce;font-size:13px}
+body.screenMode #workspace .periodFilter :is(select,input){color:#f2f2f7;font-weight:400;height:40px;font-size:14px}
+body.screenMode #workspace .periodFilter button{font-size:13px}
+body.screenMode .screenChart h3{padding-left:0;border:0}
+body.screenMode .screenChart{gap:5px}
+body.screenMode #teamSummary .editKpis{color:#78bcff;background:transparent;min-height:30px;border:0;margin-left:6px}
+body:not(:has(#workspace[hidden])) #status:not(:empty){display:flex;align-items:center;gap:10px;padding:10px 10px 10px 16px}
+#status button{background:#ffffff20;color:white;flex:none;width:26px;height:26px;min-height:0;
+  border-radius:50%;padding:0;font-size:19px;line-height:1}
+@media(max-width:860px){
+  .screenHeading h2{font-size:24px}
+  .screenActions{gap:6px}
+  body.screenMode .screenActions button{padding:7px 10px}
+  body.screenMode #workspace .periodFilter{padding:11px;gap:9px}
+  #dashboardPanel #teamSummary .periodFilter{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end}
+  #teamSummary .periodFilter select{width:100%;margin:0}
+}
+@media(max-width:560px){
+  .screenActions{width:100%;display:grid;grid-template-columns:1fr 1fr 1fr}
+  body.screenMode .screenActions button{white-space:nowrap;padding:6px;font-size:13px}
+  .screenActions :is(.expandScreen,.dailyShortcut){grid-row:2}
+  .screenActions .dailyShortcut{grid-column:span 2}
+  body.screenMode #workspace .screenChart{padding:16px}
+  .options{grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+  .options label{font-size:13px}
+  .options :is(input:not([type=checkbox]),select){font-size:14px;padding:8px;min-width:0}
+  #dropzone{padding:14px 10px}
+}
+@media(max-width:375px){.options{grid-template-columns:1fr}}
+
+#teamReportPanel details,#dailyPanel article,.tableWrap,#documentPanel details{max-width:100%;overflow-x:auto}
+#dailyPanel td input,#documentPanel td input{margin:0}
+body.screenMode #teamSummary>div+div{grid-template-columns:minmax(0,1fr)}
+body.screenMode #teamSummary details{min-width:0;max-width:100%}
+@media(max-width:560px){
+  #reportPanel #teamReportPanel{padding:12px}
+  #dailyPanel .dailyCards{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #teamReportPanel .bridgeGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .bridgeGrid strong{font-size:18px;overflow-wrap:anywhere}
+  .bridgeGrid>div{padding:10px}
+  .impactRow{font-size:13px;gap:6px}
+  .periodFilter label{max-width:100%}
+}

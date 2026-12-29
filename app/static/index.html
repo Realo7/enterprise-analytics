@@ -1,11 +1,58 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>经营数据工作台</title><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/daily.css"></head>
-<body><aside><div class="brand">数见 <small>经营数据工作台</small></div><nav><button id="navUpload">智能导入</button><button id="navHistory">提交记录</button><button id="navDashboard" hidden>经营大屏</button></nav><footer>本地开发版 · 0.11.0<br>经营数据与报告</footer></aside>
-<main><header><span>企业工作空间 / 数据管理</span><div><span id="identity">未登录</span> <button id="logout" hidden>退出</button></div></header>
-<div class="intro"><p class="eyebrow">从表格开始 看清经营变化</p><h1>让每次提交都有据可查</h1><p>上传表格，核对结构和字段，再进入已确认的分析流程。</p></div>
-<section id="loginPanel"><h2>登录工作空间</h2><p>使用本机初始化命令生成的测试账户。此版本仅供本地开发验证。</p><form id="loginForm"><label>账户<input id="username" autocomplete="username" required></label><label>密码<input id="password" type="password" autocomplete="current-password" required></label><button class="primary">登录</button></form></section>
-<div id="workspace" hidden><section id="uploadPanel"><div class="heading"><h2>上传经营表格</h2><span class="badge">规则预览 · AI未启用</span></div><p>支持.xls、.xlsx和.csv；当前预览上限5MB、5000行、100列。</p><label id="dropzone">拖拽表格到这里，或点击选择文件<input id="file" type="file" accept=".xls,.xlsx,.csv"></label><p id="fileName">尚未选择文件</p><div class="options"><label>工作表名称（可选）<input id="sheet" placeholder="默认首个工作表"></label><label>表头行（可选）<input id="header" type="number" min="1" max="5000" placeholder="自动推荐"></label></div><button id="preview" class="primary">识别并预览</button><p class="muted">点击 DeepSeek 建议字段会将列号和表头发送给模型。老板审批后自动入库并打开经营大屏。</p></section>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>数见 · 经营数据工作台</title><link rel="icon" href="/static/mark.svg"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/daily.css"><link rel="stylesheet" href="/static/interface.css"></head>
+<body>
+<aside id="sidebar">
+  <div class="brand"><img src="/static/mark.svg" alt=""><div>数见<small>经营数据工作台</small></div></div>
+  <nav aria-label="工作台导航">
+    <button id="navUpload">智能导入</button><button id="navHistory">提交记录</button><button id="navDashboard" hidden>经营大屏</button>
+  </nav>
+  <footer>本地开发版 · 0.11.0</footer>
+</aside>
+<main>
+<header>
+  <button id="menuToggle" aria-label="打开导航" aria-controls="sidebar" aria-expanded="false"></button>
+  <div class="crumb">工作台 <span aria-hidden="true">›</span> <strong id="pageTitle">智能导入</strong></div>
+  <div class="account"><span id="avatar" aria-hidden="true"></span><span id="identity">未登录</span><button id="logout" hidden>退出</button></div>
+</header>
+<section id="loginPanel" aria-labelledby="loginTitle">
+  <img class="appMark" src="/static/mark.svg" alt="">
+  <h1 id="loginTitle">登录数见</h1>
+  <p>企业经营数据工作台</p>
+  <form id="loginForm">
+    <div class="credentials">
+      <label><span class="symbol" data-icon="user"></span><input id="username" aria-label="账户" placeholder="账户" autocomplete="username" required></label>
+      <label><span class="symbol" data-icon="lock"></span><input id="password" aria-label="密码" placeholder="密码" type="password" autocomplete="current-password" required></label>
+    </div>
+    <button class="primary">登录</button>
+  </form>
+  <small>本地开发版 · 请使用本机测试账户</small>
+</section>
+<div id="workspace" hidden><section id="uploadPanel">
+  <div class="heading"><h2>上传经营表格</h2><span class="badge">优先匹配企业模板</span></div>
+  <label id="dropzone">
+    <input id="file" type="file" accept=".xls,.xlsx,.csv" aria-label="选择经营表格">
+    <svg class="folder" viewBox="0 0 104 84" aria-hidden="true">
+      <defs>
+        <linearGradient id="front" x2="0" y2="1"><stop stop-color="#75d1ff"/><stop offset="1" stop-color="#2888f6"/></linearGradient>
+        <linearGradient id="paper" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#c2e5ff"/></linearGradient>
+      </defs>
+      <path fill="#217cea" d="M7 66V17Q7 9 15 9H36Q40 9 43 13L48 18H89Q97 18 97 26V66Z"/>
+      <rect x="17" y="16" width="68" height="52" rx="5" fill="#b6dbff" transform="rotate(-7 51 42)"/>
+      <rect x="20" y="19" width="69" height="49" rx="5" fill="url(#paper)" transform="rotate(5 54 43)"/>
+      <path d="M4 36Q3 28 12 28H92Q101 28 100 36L96 68Q95 76 87 76H17Q9 76 8 68Z" fill="url(#front)" stroke="#fff" stroke-opacity=".6"/>
+      <path d="M52 63V42M43 51L52 42 61 51" fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="4"/>
+    </svg>
+    <strong id="fileName">拖放表格到此处</strong>
+    <span>支持 XLS、XLSX、CSV · 最大 5 MB</span>
+    <span class="chooseFile">选择文件</span>
+  </label>
+  <div class="options">
+    <label>工作表名称（可选）<input id="sheet" placeholder="默认首个工作表"></label>
+    <label>表头行（可选）<input id="header" type="number" min="1" max="5000" placeholder="自动推荐"></label>
+  </div>
+  <div class="importAction"><button id="preview" class="primary">识别并预览</button><p class="muted"></p></div>
+</section>
 <section id="resultPanel" hidden><h2>请核对识别结果</h2><p id="summary"></p><div id="warnings" class="notice"></div><h3>字段映射建议</h3><div class="tableWrap"><table><thead><tr><th>列</th><th>原字段</th><th>建议标准字段</th><th>状态</th></tr></thead><tbody id="fields"></tbody></table></div><h3>原始数据预览 · 最多20行</h3><div id="samples" class="tableWrap"></div><p class="muted">核对建议标准字段后点击提交。老板审批通过后，系统自动入库并展示经营大屏。</p></section>
 <section id="historyPanel" hidden><h2>提交记录</h2><p>老板可看本企业预览记录；员工仅可看本人记录。</p><div id="history"></div></section>
 <section id="dashboardPanel" hidden><h2>经营大屏</h2><div class="periodFilter"><label>开始日期<input id="dashboardStart" type="date"></label><label>结束日期<input id="dashboardEnd" type="date"></label><button id="refreshDashboard" class="primary">刷新汇总</button></div><div class="empty">尚未配置指标口径<br><small>确认业务口径并正式入库后显示经营指标。</small></div></section></div>
-<p id="status" role="status" aria-live="polite"></p></main><script src="/static/app.js" defer></script><script src="/static/workflow.js" defer></script><script src="/static/dashboard.js" defer></script><script src="/static/charts.js" defer></script><script src="/static/reports.js" defer></script><script src="/static/team-reports.js" defer></script><script src="/static/industry.js" defer></script><script src="/static/model-settings.js" defer></script><script src="/static/documents.js" defer></script><script src="/static/daily.js" defer></script><script src="/static/attribution.js" defer></script><script src="/static/wecom.js" defer></script><script src="/static/dev-reload.js" defer></script></body></html>
+<p id="status" role="status" aria-live="polite"></p></main><script src="/static/app.js" defer></script><script src="/static/workflow.js" defer></script><script src="/static/dashboard.js" defer></script><script src="/static/charts.js" defer></script><script src="/static/reports.js" defer></script><script src="/static/team-reports.js" defer></script><script src="/static/industry.js" defer></script><script src="/static/model-settings.js" defer></script><script src="/static/documents.js" defer></script><script src="/static/daily.js" defer></script><script src="/static/attribution.js" defer></script><script src="/static/wecom.js" defer></script><script src="/static/interface.js" defer></script><script src="/static/dev-reload.js" defer></script></body></html>

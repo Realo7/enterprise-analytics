@@ -21,9 +21,21 @@ function importMessage(r){
   return (r.reused_template?'已按企业模板入库 ':'已入库 ')+r.row_count+' 条'+
     (r.daily?'，已生成 '+r.daily.count+' 份日报，等待组长上报。':'，仅计入表格统计，未生成团队日报。');
 }
-function message(text) { $('status').textContent = text; }
+let messageTimer;
+function message(text) {
+  clearTimeout(messageTimer);
+  const status=$('status');
+  status.textContent=text;
+  if(!text||!token)return;
+  const close=document.createElement('button');
+  close.type='button';close.textContent='×';close.setAttribute('aria-label','关闭提示');
+  close.onclick=()=>message('');
+  status.append(close);
+  messageTimer=setTimeout(()=>{if(!status.matches(':hover,:focus-within'))message('');},Math.max(6500,text.length*180));
+}
 function reset() {
   view('uploadPanel');
+  message('');$('file').value='';
   token = null; currentUser = null; currentPreparation=null; selectedFile = null; $('password').value = ''; $('file').value = '';
   if ($('navReports')) $('navReports').hidden = true;
   if ($('navIndustry')) $('navIndustry').hidden = true;
@@ -35,7 +47,7 @@ function reset() {
   if (typeof reportHistory !== 'undefined') reportHistory.replaceChildren();
   if (typeof quotaInfo !== 'undefined') quotaInfo.textContent = '';
   $('dashboardPanel').querySelector('.empty').replaceChildren();
-  $('fileName').textContent = '尚未选择文件'; $('fields').replaceChildren();
+  $('fileName').textContent = '拖放表格到此处'; $('fields').replaceChildren();
   $('samples').replaceChildren(); $('history').replaceChildren(); $('resultPanel').hidden = true;
   $('workspace').hidden = true; $('loginPanel').hidden = false; $('logout').hidden = true;
   $('navDashboard').hidden = true; $('identity').textContent = '未登录';
@@ -85,13 +97,13 @@ $('loginForm').addEventListener('submit', async event => {
     const result = await request('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: $('username').value, password: $('password').value }) });
     token = result.token; $('password').value = '';
     applyUser(await request('/me'));
-    message('登录成功');
+    message('');
   } catch (e) { message(e.message); }
 });
 $('logout').onclick = async () => { try { await request('/auth/logout', { method: 'POST' }); } finally { reset(); message('已退出'); } };
-$('file').onchange = () => { selectedFile = $('file').files[0]; $('fileName').textContent = selectedFile?.name || '尚未选择文件'; };
+$('file').onchange = () => { selectedFile = $('file').files[0]; $('fileName').textContent = selectedFile?.name || '拖放表格到此处'; };
 $('dropzone').ondragover = e => e.preventDefault();
-$('dropzone').ondrop = e => { e.preventDefault(); selectedFile = e.dataTransfer.files[0]; $('fileName').textContent = selectedFile?.name || '尚未选择文件'; };
+$('dropzone').ondrop = e => { e.preventDefault(); selectedFile = e.dataTransfer.files[0]; $('fileName').textContent = selectedFile?.name || '拖放表格到此处'; };
 $('preview').onclick = async () => {
   if (!selectedFile) return message('请先选择文件');
   const form = new FormData(); form.append('file', selectedFile);

@@ -77,8 +77,8 @@ uploadDay.type='date';uploadDay.id='uploadDay';
 function todayCN(){return new Date(Date.now()+8*3600000).toISOString().slice(0,10);}
 uploadDay.value=uploadDay.max=todayCN();
 const dayLabel=document.createElement('label');
-dayLabel.append('日报日期（原表无日期时使用） ',uploadDay);
-$('preview').before(dayLabel);
+dayLabel.append('日报日期（缺失时使用）',uploadDay);
+$('uploadPanel').querySelector('.options').append(dayLabel);
 document.addEventListener('sessionStarted',()=>{uploadDay.value=uploadDay.max=todayCN();});
 Object.assign(fieldLabels,{calls:'通话次数',orders:'成交单数',inputs:'投入量',output:'生产量',done:'已完成任务',pending:'未完成任务',stock:'期末库存'});
 const uploadUnit=amountUnit.cloneNode(true);
@@ -88,7 +88,8 @@ const autoLabel=document.createElement('label');
 autoLabel.append(reuseTemplate,' 与已审批模板一致时直接入库');
 const uploadLabel=document.createElement('label');
 uploadLabel.append('本次金额单位 ',uploadUnit);
-$('preview').before(uploadLabel,autoLabel);
+$('uploadPanel').querySelector('.options').append(uploadLabel);
+autoLabel.className='reuseOption';$('preview').before(autoLabel);
 reuseTemplate.onchange=()=>{
   $('preview').textContent=reuseTemplate.checked?'上传并匹配模板':'预览并用 DeepSeek 建议字段';
 };
@@ -188,7 +189,7 @@ document.querySelector('nav').addEventListener('click',e=>{
 document.addEventListener('sessionStarted',()=>{
   reuseTemplate.onchange();
   $('uploadPanel').querySelector('.badge').textContent='优先匹配企业模板';
-  $('preview').nextElementSibling.textContent='匹配成功自动追加。首次上传或未匹配时，DeepSeek 仅接收列号和表头。业务含义变化时请取消勾选并重新送审。';
+  $('preview').nextElementSibling.textContent='每次最多 5,000 行、100 列。首次上传或未匹配时，仅向 DeepSeek 发送列号和表头。业务含义变化时请取消勾选，重新送审。';
 });
 $('workspace').append(reviewPanel);
 reviewButton.onclick = async () => {

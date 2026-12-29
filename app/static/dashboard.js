@@ -13,7 +13,12 @@ const fullButton=element('button','全屏展示'); const backButton=element('but
 const layoutButton=element('button','配置表格指标卡');
 toolbar.append(layoutButton,fullButton,backButton);
 fullButton.onclick=()=>document.documentElement.requestFullscreen().catch(e=>message(e.message));
-backButton.onclick=()=>{document.body.classList.remove('screenMode'); if(document.fullscreenElement) document.exitFullscreen();};
+backButton.onclick=()=>{
+  document.body.classList.remove('screenMode');
+  if(document.fullscreenElement)document.exitFullscreen();
+  $('navUpload').click();
+  window.scrollTo(0,0);
+};
 
 const chartObserver=new ResizeObserver(entries=>{
   for(const {target} of entries){
@@ -33,8 +38,8 @@ function chartCanvas(container,title) {
 }
 function chartSize(ctx){const box=ctx.canvas.parentElement.getBoundingClientRect();return {w:box.width,h:box.height};}
 function chartBase(ctx) {
-  const {w,h}=chartSize(ctx);ctx.clearRect(0,0,w,h);ctx.font='12px Microsoft YaHei';
-  ctx.fillStyle='#b0c6dc';ctx.strokeStyle='#203e57';ctx.lineWidth=1;
+  const {w,h}=chartSize(ctx);ctx.clearRect(0,0,w,h);ctx.font='12px system-ui, Microsoft YaHei';
+  ctx.fillStyle='#b0c6dc';ctx.strokeStyle='#35363d';ctx.lineWidth=1;
   const top=22,bottom=h-30,left=44,right=w-16;
   for(let n=0;n<=4;n++){const y=top+(bottom-top)*n/4;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();}
   return {w,h,top,bottom,left,right};
@@ -51,31 +56,41 @@ function lineChart(ctx,points,valueKey,color) {
   ctx.beginPath();ctx.moveTo(positions[0][0],bottom);positions.forEach(([x,y])=>ctx.lineTo(x,y));ctx.lineTo(positions.at(-1)[0],bottom);ctx.closePath();ctx.fillStyle=gradient;ctx.fill();
   ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();positions.forEach(([x,y],i)=>{if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);});ctx.stroke();
   if(valid.length===1){ctx.beginPath();ctx.arc(...positions[0],3,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();}
-  ctx.fillStyle='#afc6df';ctx.fillText(maximum.toFixed(1),0,top+4);ctx.fillText(String(minimum),8,bottom+4);
+  ctx.fillStyle='#b4b6c0';ctx.fillText(maximum.toFixed(1),0,top+4);ctx.fillText(String(minimum),8,bottom+4);
   ctx.fillText(valid[0].date || valid[0].name,left,h-8);ctx.textAlign='right';ctx.fillText(valid.at(-1).date || valid.at(-1).name,right,h-8);ctx.textAlign='left';
 }
 function barChart(ctx,items,key,color) {
   registerSeries(ctx,items,key,color,'bar');
   ctx.canvas.draw=()=>barChart(ctx,items,key,color);
-  const {w,h}=chartSize(ctx);ctx.clearRect(0,0,w,h);ctx.font='12px Microsoft YaHei';
+  const {w,h}=chartSize(ctx);ctx.clearRect(0,0,w,h);ctx.font='12px system-ui, Microsoft YaHei';
   const values=[...items].sort((a,b)=>Number(b[key]||0)-Number(a[key]||0)).slice(0,7);
   if(!values.length){ctx.fillStyle='#b0c6dc';ctx.fillText('暂无分类数据',20,h/2);return;}
   const max=Math.max(1,...values.map(p=>Number(p[key]||0))),min=Math.min(0,...values.map(p=>Number(p[key]||0)));
-  const labelWidth=Math.min(140,w*.32),right=w-42,row=(h-16)/values.length;
+  const valueWidth=Math.min(w*.4,Math.max(...values.map(p=>ctx.measureText(String(p[key]??'—')).width))+16);
+  const labelWidth=Math.min(128,w*.29),right=w-valueWidth,row=(h-16)/values.length;
+  function pill(x,y,width,height,fill){
+    if(width<=0)return;
+    ctx.fillStyle=fill;ctx.beginPath();
+    if(ctx.roundRect)ctx.roundRect(x,y,width,height,4);
+    else ctx.rect(x,y,width,height);
+    ctx.fill();
+  }
+  ctx.save();ctx.textBaseline='middle';
   values.forEach((p,i)=>{
-    const y=8+i*row;const barHeight=Math.min(18,row*.5);
-    ctx.fillStyle='#b0c6dc';let label=p.name;
-    while(ctx.measureText(label).width>labelWidth-14 && label.length>1)label=label.slice(0,-1);
-    if(label!==p.name)label+='…';ctx.fillText(label,0,y+barHeight);
-    ctx.fillStyle='#16384f';ctx.fillRect(labelWidth,y+3,right-labelWidth,barHeight);
+    const y=8+(i+.5)*row,barHeight=Math.min(15,row*.5);
+    ctx.fillStyle='#bfc2ca';let label=String(p.name??'—');
+    while(ctx.measureText(label).width>labelWidth-16 && label.length>1)label=label.slice(0,-1);
+    if(label!==p.name)label+='…';ctx.fillText(label,0,y);
+    pill(labelWidth,y-barHeight/2,right-labelWidth,barHeight,'#36373e');
     const zero=labelWidth+(0-min)/(max-min)*(right-labelWidth);
     const endpoint=labelWidth+(Number(p[key]||0)-min)/(max-min)*(right-labelWidth);
-    ctx.fillStyle=Number(p[key]||0)<0?'#e97f95':color;ctx.fillRect(Math.min(zero,endpoint),y+3,Math.max(0,Math.abs(endpoint-zero)),barHeight);
-    ctx.fillStyle='#e0effa';ctx.textAlign='right';ctx.fillText(String(p[key]??'—'),w-2,y+barHeight);ctx.textAlign='left';
+    pill(Math.min(zero,endpoint),y-barHeight/2,Math.abs(endpoint-zero),barHeight,Number(p[key]||0)<0?'#ff6b77':color);
+    ctx.fillStyle='#f3f4f8';ctx.textAlign='right';ctx.fillText(String(p[key]??'—'),w-2,y,Math.max(1,valueWidth-8));ctx.textAlign='left';
   });
+  ctx.restore();
 }
 function donut(ctx,items) {
-  registerSeries(ctx,items,'records','#37d8ef','pie');
+  registerSeries(ctx,items,'records','#38b4ff','pie');
   ctx.canvas.draw=()=>donut(ctx,items);
   const {w,h}=chartSize(ctx);ctx.clearRect(0,0,w,h);
   const ordered=[...items].sort((a,b)=>b.records-a.records);
@@ -85,11 +100,11 @@ function donut(ctx,items) {
   values.forEach((p,i)=>{
     const next=angle+p.records/Math.max(total,1)*Math.PI*2;
     ctx.beginPath();ctx.arc(cx,cy,radius,angle,next);ctx.arc(cx,cy,radius*.67,next,angle,true);ctx.closePath();ctx.fillStyle=colors[i];ctx.fill();angle=next;
-    const y=(h-step*values.length)/2+i*step;ctx.fillRect(legendX,y,9,9);ctx.font='12px Microsoft YaHei';ctx.fillStyle='#d5e7f7';
+    const y=(h-step*values.length)/2+i*step;ctx.fillRect(legendX,y,9,9);ctx.font='12px system-ui, Microsoft YaHei';ctx.fillStyle='#d5e7f7';
     let label=p.name;while(ctx.measureText(label).width>w-legendX-52 && label.length>1)label=label.slice(0,-1);
     if(label!==p.name)label+='…';ctx.fillText(label,legendX+17,y+9);ctx.textAlign='right';ctx.fillText(String(p.records),w-2,y+9);ctx.textAlign='left';
   });
-  ctx.textAlign='center';ctx.fillStyle='#f1f8ff';ctx.font='28px Microsoft YaHei';ctx.fillText(String(total),cx,cy+3);ctx.font='11px Microsoft YaHei';ctx.fillText('合计',cx,cy+24);ctx.textAlign='left';
+  ctx.textAlign='center';ctx.fillStyle='#f1f8ff';ctx.font='28px Microsoft YaHei';ctx.fillText(String(total),cx,cy+3);ctx.font='11px system-ui, Microsoft YaHei';ctx.fillText('合计',cx,cy+24);ctx.textAlign='left';
 }
 function validPoints(points,key){
   return (points||[]).filter(p=>p[key]!==null && p[key]!==undefined && p[key]!=='' && Number.isFinite(Number(p[key])));
@@ -115,38 +130,38 @@ function renderGeneric(content,data,heading){
     content.append(element('p','当前范围内暂无已审批入库记录。','screenExplanation'));return;
   }
   const grid=element('div',undefined,'screenGrid');grid.dataset.scope='generic';content.append(grid);
-  availableChart(grid,'每日记录趋势',data.trend,'records','#37d8ef','line');
+  availableChart(grid,'每日记录趋势',data.trend,'records','#38b4ff','line');
   batchChart(grid,data);configureCharts(grid);
 }
 function renderBusinessCharts(grid,data){
   grid.dataset.scope=data.profile;
   if(data.profile==='purchase'){
     const p=data.purchase;
-    availableChart(grid,'每日采购金额（元）',p.dates.filter(x=>x.name!=='未填日期'),'amount','#37d8ef','line');
-    availableChart(grid,'商品采购金额 TOP7',p.materials.filter(x=>x.name!=='未填商品'),'amount','#4c9cff');
-    availableChart(grid,'供应商采购金额 TOP7',p.suppliers.filter(x=>x.name!=='未填供应商'),'amount','#f5b657');
-    if(!grid.children.length && p.count)availableChart(grid,'采购金额合计（元）',[{name:'当前范围',amount:p.total}],'amount','#37d8ef');
+    availableChart(grid,'每日采购金额（元）',p.dates.filter(x=>x.name!=='未填日期'),'amount','#38b4ff','line');
+    availableChart(grid,'商品采购金额 TOP7',p.materials.filter(x=>x.name!=='未填商品'),'amount','#8084ff');
+    availableChart(grid,'供应商采购金额 TOP7',p.suppliers.filter(x=>x.name!=='未填供应商'),'amount','#ffb341');
+    if(!grid.children.length && p.count)availableChart(grid,'采购金额合计（元）',[{name:'当前范围',amount:p.total}],'amount','#38b4ff');
   }else if(data.profile==='production'){
     const g=data.production.groups;
-    availableChart(grid,'损耗率趋势 · 单据均值 %',g.days,'avg_loss_rate','#37d8ef','line');
-    availableChart(grid,'生产部门 · 单据数 TOP7',g.departments,'records','#4c9cff');
+    availableChart(grid,'损耗率趋势 · 单据均值 %',g.days,'avg_loss_rate','#38b4ff','line');
+    availableChart(grid,'生产部门 · 单据数 TOP7',g.departments,'records','#8084ff');
     if(g.materials.length)donut(chartCanvas(grid,'物料结构 · 单据占比'),g.materials);
-    availableChart(grid,'生产部门 · 平均单据损耗率 TOP7 %',g.departments,'avg_loss_rate','#f5b657');
-    availableChart(grid,'生产厂家 · 单据数 TOP7',g.manufacturers,'records','#34cdb3');
+    availableChart(grid,'生产部门 · 平均单据损耗率 TOP7 %',g.departments,'avg_loss_rate','#ffb341');
+    availableChart(grid,'生产厂家 · 单据数 TOP7',g.manufacturers,'records','#42d3b6');
     availableChart(grid,'每日业务量 · 单据数',g.days,'records','#9a85ff','line');
     if(!grid.children.length && data.production.homogeneous_quantities){
       const m=data.production.metrics;
-      availableChart(grid,'数量对比 · 同一物料规格',[{name:'入库',value:m.inbound_quantity},{name:'出库',value:m.outbound_quantity},{name:'损耗',value:m.loss_quantity}],'value','#4c9cff');
+      availableChart(grid,'数量对比 · 同一物料规格',[{name:'入库',value:m.inbound_quantity},{name:'出库',value:m.outbound_quantity},{name:'损耗',value:m.loss_quantity}],'value','#8084ff');
     }
   }else{
-    availableChart(grid,'实收金额趋势',data.trend,'received_amount','#37d8ef','line');
-    availableChart(grid,'成交金额趋势',data.trend,'order_amount','#4c9cff','line');
-    availableChart(grid,'业务记录趋势',data.trend,'records','#f5b657','line');
+    availableChart(grid,'实收金额趋势',data.trend,'received_amount','#38b4ff','line');
+    availableChart(grid,'成交金额趋势',data.trend,'order_amount','#8084ff','line');
+    availableChart(grid,'业务记录趋势',data.trend,'records','#ffb341','line');
     const employeeRows=data.undated_employees||[];
     const prefix=data.trend.length?'无日期记录 · ':'';
-    availableChart(grid,prefix+'员工实收金额对比 · TOP7',employeeRows,'received_amount','#37d8ef');
-    availableChart(grid,prefix+'员工成交金额对比 · TOP7',employeeRows,'order_amount','#4c9cff');
-    availableChart(grid,prefix+'员工业务记录对比 · TOP7',employeeRows,'records','#f5b657');
+    availableChart(grid,prefix+'员工实收金额对比 · TOP7',employeeRows,'received_amount','#38b4ff');
+    availableChart(grid,prefix+'员工成交金额对比 · TOP7',employeeRows,'order_amount','#8084ff');
+    availableChart(grid,prefix+'员工业务记录对比 · TOP7',employeeRows,'records','#ffb341');
   }
   if(!grid.children.length)batchChart(grid,data);
   configureCharts(grid);
@@ -257,16 +272,16 @@ async function updateTeamScreen(markSeen=false){
           const points=d.groups.filter(g=>g.kind===kind).flatMap(g=>(mode==='live'?g.rows:g.release?.rows||[])
             .filter(r=>r.state==='sent' && [r.data.material,r.data.spec,r.data.unit].filter(Boolean).join(' / ')===bucket.label)
             .map(r=>({name:r.name,...r.data.values})));
-          availableChart(grid,bucket.label+(kind==='line'?' · 生产量':' · 结存'),points,kind==='line'?'output':'stock','#37d8ef');
+          availableChart(grid,bucket.label+(kind==='line'?' · 生产量':' · 结存'),points,kind==='line'?'output':'stock','#38b4ff');
         }
       }
     }
     teamBody.append(grid);
     const sales=d.groups.filter(g=>g.kind==='sales').flatMap(g=>(mode==='live'?g.rows:g.release?.rows||[]).filter(r=>r.state==='sent').map(r=>({name:r.name,...r.data.values})));
     if(sales.length){
-      availableChart(grid,'员工回款（元）',sales,'paid','#37d8ef');
-      availableChart(grid,'员工成交（元）',sales,'amount','#4c9cff');
-      availableChart(grid,'员工通话次数',sales,'calls','#f5b657');
+      availableChart(grid,'员工回款（元）',sales,'paid','#38b4ff');
+      availableChart(grid,'员工成交（元）',sales,'amount','#8084ff');
+      availableChart(grid,'员工通话次数',sales,'calls','#ffb341');
     }
     grid.dataset.scope='team';configureCharts(grid);
     if(!Object.values(d[mode]).some(rows=>rows.length))teamBody.append(element('p',mode==='live'?'当日暂无有效日报':'当日暂无正式组报'));
@@ -331,10 +346,10 @@ async function refreshDashboard(event) {
       grid.dataset.scope='extra-'+r.key;
       for(const m of r.metrics.slice(1)){
         const title=m.label+(m.unit?'（'+m.unit+'）':'');
-        if(m.grouped)availableChart(grid,title,m.groups,'value','#4c9cff');
+        if(m.grouped)availableChart(grid,title,m.groups,'value','#8084ff');
         else{
           if(m.value!==null)content.append(metricCard({title},m.value,''));
-          availableChart(grid,title,m.daily_points?.length?m.daily_points:[{name:'当前范围',value:m.value}],'value','#37d8ef',m.daily_points?.length?'line':'bar');
+          availableChart(grid,title,m.daily_points?.length?m.daily_points:[{name:'当前范围',value:m.value}],'value','#38b4ff',m.daily_points?.length?'line':'bar');
         }
       }
       configureCharts(grid);
@@ -480,9 +495,9 @@ function renderIndustryDashboard(data){
   for(const m of data.metrics){
     const ctx=chartCanvas(grid,m.label+(m.unit?' · '+m.unit:''));
     const points=m.grouped?m.groups:m.value===null?[]:[{name:'本批次',value:m.value}];
-    if(!m.grouped && m.daily_points?.length>1)lineChart(ctx,m.daily_points,'value','#37d8ef');
+    if(!m.grouped && m.daily_points?.length>1)lineChart(ctx,m.daily_points,'value','#38b4ff');
     else if(!m.grouped)industryStatistic(ctx,m);
-    else if(m.date_group && points.length>1)lineChart(ctx,points,'value','#37d8ef');else barChart(ctx,points,'value','#4c9cff');
+    else if(m.date_group && points.length>1)lineChart(ctx,points,'value','#38b4ff');else barChart(ctx,points,'value','#8084ff');
     details.append(element('h3',m.label),element('p','实际计算：'+m.formula),element('p',m.description),element('p',`有效${m.valid_rows}行，缺失或无效${m.invalid_rows}行。${m.grouped?'图表展示前7组，日期图展示有效日期点；下表最多500组。':''}${m.truncated_groups?'已截断'+m.truncated_groups+'组。':''}`));
     const table=document.createElement('table');table.append(tableRow(['范围','结果','单位','有效行数','无效行数']));
     for(const point of m.grouped?m.groups:[{name:'本批次',value:m.value,valid_rows:m.valid_rows,invalid_rows:m.invalid_rows}])table.append(tableRow([point.name,point.value??'无结果',m.unit,point.valid_rows,point.invalid_rows]));details.append(table);
@@ -496,7 +511,7 @@ function industryStatistic(ctx,metric){
   const {w,h}=chartSize(ctx);ctx.clearRect(0,0,w,h);ctx.textAlign='center';
   ctx.fillStyle='#46def1';ctx.font=`${Math.min(48,w/10)}px Microsoft YaHei`;
   ctx.fillText(metric.value===null?'无有效结果':metric.value+metric.unit,w/2,h*.45);
-  ctx.fillStyle='#9db8d2';ctx.font='12px Microsoft YaHei';
+  ctx.fillStyle='#9db8d2';ctx.font='12px system-ui, Microsoft YaHei';
   ctx.fillText(`有效 ${metric.valid_rows} 行 · 缺失或无效 ${metric.invalid_rows} 行`,w/2,h*.45+32);
   const formula=metric.formula || '';ctx.fillText(formula.length>35?formula.slice(0,35)+'…':formula,w/2,h*.45+58);
   ctx.textAlign='left';

@@ -1,5 +1,3 @@
-aside{overflow-y:auto}aside footer{position:static;margin-top:30px}nav{margin-top:22px;flex-wrap:wrap}nav button{margin:3px 0;padding:10px}#navDaily{background:#20535e;border-left:3px solid #61d9c6;color:white}
-body:has(#dailyPanel:not([hidden])) .intro{display:none}
 #dailyPanel{padding:clamp(14px,2vw,30px)}#dailyPanel h2{margin:0 auto 0 0}#dailyPanel h3{margin:18px 0 10px}
 .dailyBar,#dailyPanel form,.dailyDays{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:14px 0}
 #dailyPanel input,#dailyPanel select{margin:5px 0 0;padding:10px 12px;width:auto;min-height:40px;font-size:14px;border:1px solid #cbd7df;border-radius:7px;background:white;color:#183949}

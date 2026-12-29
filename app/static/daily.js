@@ -26,6 +26,7 @@
   const shortcut=button('查看团队日报',()=>{
     document.body.classList.remove('screenMode');nav.click();
   });
+  shortcut.id='teamShortcut';
   document.querySelector('#dashboardPanel .periodFilter').append(shortcut);
   bar.append(title,label('业务日期',day),reload,manage);
   panel.append(bar,feedback,area);

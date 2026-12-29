@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="none">
+<defs>
+ <linearGradient id="sky" x1=".25" y1="0" x2=".8" y2="1"><stop stop-color="#edf5ff"/><stop offset=".5" stop-color="#f8faff"/><stop offset="1" stop-color="#b6cfff"/></linearGradient>
+ <linearGradient id="lilac" x1="0" y1=".2" x2=".4" y2="1"><stop stop-color="#f3f0ff"/><stop offset=".44" stop-color="#d7dbff"/><stop offset="1" stop-color="#7393f2"/></linearGradient>
+ <linearGradient id="surf" x1=".2" y1=".44" x2=".47" y2="1"><stop stop-color="#e9fcff"/><stop offset=".48" stop-color="#99d9ff"/><stop offset=".86" stop-color="#5295f0"/><stop offset="1" stop-color="#3d7df3"/></linearGradient>
+ <linearGradient id="fold" x1=".58" y1=".2" x2=".92" y2=".93"><stop stop-color="white" stop-opacity=".6"/><stop offset=".48" stop-color="#dcf5ff"/><stop offset=".6" stop-color="#96caff"/><stop offset=".8" stop-color="#5086ed"/><stop offset="1" stop-color="#6d74eb"/></linearGradient>
+ <linearGradient id="light" x2="1" y2=".1"><stop stop-color="#94adfc"/><stop offset=".5" stop-color="#fff" stop-opacity=".86"/><stop offset="1" stop-color="#bcf0ff"/></linearGradient>
+ <radialGradient id="glow"><stop stop-color="#fff" stop-opacity=".82"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+ <filter id="soft" x="-25%" y="-35%" width="150%" height="180%"><feGaussianBlur stdDeviation="23"/></filter>
+</defs>
+<path fill="url(#sky)" d="M0 0H1600V1000H0Z"/>
+<path fill="url(#lilac)" d="M-5 183C300 270 328 650 776 702S1230 542 1610 349V1010H-5Z"/>
+<path d="M-50 352C297 368 316 730 775 801S1270 665 1710 497" fill="none" stroke="#a8a6f9" stroke-width="172" filter="url(#soft)" opacity=".68"/>
+<path fill="url(#surf)" d="M-5 356C382 450 430 874 956 790S1450 451 1605 323V1010H-5Z"/>
+<path d="M-10 384C250 475 366 731 660 815S1350 740 1640 440" fill="none" stroke="white" stroke-width="60" filter="url(#soft)" opacity=".48"/>
+<path fill="url(#fold)" d="M-2 896C302 725 583 924 904 734C1244 533 1335 192 1602 105V1010H-2Z"/>
+<path d="M-40 970C340 808 710 1078 1088 636S1407 254 1660 160" fill="none" stroke="#f6feff" opacity=".55" stroke-width="60" filter="url(#soft)"/>
+<path fill="url(#light)" opacity=".6" d="M1640 245C1345 303 1360 875 763 1022H-4V965C1160 1092 1040 446 1640 245"/>
+<path fill="url(#lilac)" opacity=".48" d="M1600 530C1345 525 1280 914 912 1000H1600Z"/>
+<ellipse fill="url(#glow)" cx="762" cy="440" rx="610" ry="608"/></svg>
